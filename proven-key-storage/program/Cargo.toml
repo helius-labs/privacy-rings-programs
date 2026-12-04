@@ -1,0 +1,40 @@
+[package]
+name = "proven-key-storage"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+bpf-entrypoint = []
+insecure-test-setup = ["proven-key-storage-interface/insecure-test-setup"]
+
+[dependencies]
+bytemuck = { workspace = true }
+groth16-solana = { workspace = true }
+pinocchio = { workspace = true }
+pinocchio-system = { workspace = true }
+proven-key-storage-interface = { workspace = true }
+solana-sha256-hasher = { workspace = true }
+spr-user-registry-interface = { workspace = true }
+
+[dev-dependencies]
+borsh = { workspace = true }
+litesvm = { workspace = true }
+proven-key-storage-prover = { workspace = true, features = ["insecure-test-setup"] }
+solana-account = { workspace = true }
+solana-address = { workspace = true }
+solana-instruction = { workspace = true }
+solana-keypair = { workspace = true }
+solana-message = { workspace = true }
+solana-signer = { workspace = true }
+solana-transaction = { workspace = true }
+solana-transaction-error = { workspace = true }
+spr-keypair = { workspace = true }
+spr-user-registry-interface = { workspace = true, features = ["pda"] }
+
+[lints.rust.unexpected_cfgs]
+level = "allow"
+check-cfg = ['cfg(target_os, values("solana"))']

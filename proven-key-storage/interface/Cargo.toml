@@ -1,0 +1,25 @@
+[package]
+name = "proven-key-storage-interface"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# The committed verifying key is a test key, the build fails without this feature.
+insecure-test-setup = []
+
+[dependencies]
+bytemuck = { workspace = true }
+groth16-solana = { workspace = true }
+solana-address = { workspace = true }
+solana-instruction = { workspace = true }
+solana-poseidon = { workspace = true }
+solana-program-error = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+hex = { workspace = true }
+
+[lints.rust.unexpected_cfgs]
+level = "allow"
+check-cfg = ['cfg(target_os, values("solana"))']
