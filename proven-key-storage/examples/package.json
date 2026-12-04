@@ -1,0 +1,45 @@
+{
+  "name": "@heliuslabs/proven-key-storage-examples",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Proven key storage behind a Squads smart account, a Squads v4 multisig and a Swig wallet, one script per operation.",
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings .",
+    "format": "oxfmt .",
+    "smart-account-create": "node --import tsx smart-account/create.ts",
+    "smart-account-rotate": "node --import tsx smart-account/rotate.ts",
+    "smart-account-recover": "node --import tsx smart-account/recover.ts",
+    "smart-account-spend": "node --import tsx smart-account/spend.ts",
+    "smart-account-close": "node --import tsx smart-account/close.ts",
+    "squads-v4-create": "node --import tsx squads-v4/create.ts",
+    "squads-v4-rotate": "node --import tsx squads-v4/rotate.ts",
+    "squads-v4-recover": "node --import tsx squads-v4/recover.ts",
+    "squads-v4-close": "node --import tsx squads-v4/close.ts",
+    "swig-create": "node --import tsx swig/create.ts",
+    "swig-rotate": "node --import tsx swig/rotate.ts",
+    "swig-recover": "node --import tsx swig/recover.ts",
+    "swig-spend": "node --import tsx swig/spend.ts",
+    "swig-close": "node --import tsx swig/close.ts"
+  },
+  "dependencies": {
+    "@heliuslabs/proven-key-storage": "0.2.0",
+    "@heliuslabs/spr": "0.9.0-alpha",
+    "@solana-program/record": "^0.6.0",
+    "@solana-program/system": "^0.16.0",
+    "@solana/kit": "^8.6.0",
+    "@sqds/multisig-kit": "0.1.1",
+    "@sqds/smart-account-core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": "^22.18 || >=24"
+  }
+}

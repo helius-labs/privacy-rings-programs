@@ -1,0 +1,34 @@
+[package]
+name = "proven-key-storage-prover"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "proven-key-storage-setup"
+path = "src/bin/setup.rs"
+
+[[bin]]
+name = "proven-key-storage-prove"
+path = "src/bin/prove.rs"
+
+[[bin]]
+name = "proven-key-storage-vectors"
+path = "src/bin/vectors.rs"
+
+[features]
+insecure-test-setup = ["proven-key-storage-interface/insecure-test-setup"]
+
+[dependencies]
+hex = { workspace = true }
+serde_json = { workspace = true }
+bytemuck = { workspace = true }
+proven-key-storage-interface = { workspace = true }
+spr-gnark-ffi-prover = { workspace = true }
+spr-hasher = { workspace = true, features = ["std"] }
+spr-keypair = { workspace = true }
+thiserror = { workspace = true, features = ["std"] }
+zeroize = { workspace = true }
+
+[build-dependencies]
+spr-gnark-ffi-prover-build = { workspace = true }

@@ -1,0 +1,40 @@
+export GOFLAGS := "-mod=mod"
+export GOTOOLCHAIN := "auto"
+
+RPC_URL := env("SOLANA_MAINNET_RPC_URL", "https://api.mainnet-beta.solana.com")
+
+# Uses the public test setup.
+build:
+    cargo build-sbf --manifest-path program/Cargo.toml --features bpf-entrypoint,insecure-test-setup --arch v3
+    cargo build --release -p proven-key-storage-prover --features insecure-test-setup
+    npm run build --workspace sdk
+
+# Regenerates the insecure test keys and the verifying key they pin.
+test-keys:
+    cargo run --release -p proven-key-storage-prover --features insecure-test-setup --bin proven-key-storage-setup -- \
+        key_record prover/build/gnark/key_record --rust-vk interface/src/verifying_key.rs --insecure-test-keys
+
+vectors:
+    cargo run --release -p proven-key-storage-prover --features insecure-test-setup --bin proven-key-storage-vectors > sdk/test/vectors.json
+
+# Dumps the third-party test programs from mainnet and verifies their checksums.
+fetch-fixtures: dump-fixtures
+    shasum -a 256 -c fixtures.sha256
+
+# Replaces the committed checksums with those of a new dump, after an upstream upgrade.
+replace-fixture-checksums: dump-fixtures
+    shasum -a 256 fixtures/*.so > fixtures.sha256
+
+[private]
+dump-fixtures:
+    mkdir -p fixtures
+    solana program dump SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG fixtures/squads_smart_account.so -u "{{RPC_URL}}"
+    solana program dump SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf fixtures/squads_v4.so -u "{{RPC_URL}}"
+    solana program dump swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB fixtures/swig.so -u "{{RPC_URL}}"
+    solana program dump recr1L3PCGKLbckBqMNcJhuuyU1zgo8nBhfLVsJNwr5 fixtures/spl_record.so -u "{{RPC_URL}}"
+    solana program dump regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ fixtures/spr_user_registry.so -u "{{RPC_URL}}"
+
+test: build
+    shasum -a 256 -c fixtures.sha256
+    cargo test --release -p proven-key-storage -p proven-key-storage-prover -p proven-key-storage-interface --features proven-key-storage/insecure-test-setup,proven-key-storage-prover/insecure-test-setup,proven-key-storage-interface/insecure-test-setup
+    npm test --workspaces --if-present
