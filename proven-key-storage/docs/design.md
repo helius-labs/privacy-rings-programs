@@ -1,6 +1,6 @@
 # Proven key storage design
 
-A vault keeps its two secrets in one key record in Solana accounts, encrypted to each holder, and the vault signature decides the current record.
+A vault keeps its shared viewing secret and its nullifier secret in one key record in Solana accounts, encrypted to each holder, and the vault signature decides the current record.
 
 A shared wallet signs as one vault. Each member needs both secrets, and the member set changes. The [specification](spec.md) has the terms, the flow, the checks and the limits, and the [reference](reference.md) the exact layouts.
 
