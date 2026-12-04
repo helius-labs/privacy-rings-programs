@@ -1,0 +1,32 @@
+{
+  "name": "@heliuslabs/proven-key-storage-e2e",
+  "version": "0.2.0",
+  "private": true,
+  "description": "End to end tests of proven key storage behind a Squads smart account, a Squads v4 multisig and a Swig wallet.",
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings .",
+    "format": "oxfmt .",
+    "test": "vitest run",
+    "test:devnet": "vitest run --config vitest.network.config.ts"
+  },
+  "devDependencies": {
+    "@heliuslabs/proven-key-storage": "0.2.0",
+    "@heliuslabs/spr": "0.9.0-alpha",
+    "@solana-program/record": "^0.6.0",
+    "@solana-program/system": "^0.16.0",
+    "@solana/kit": "^8.6.0",
+    "@sqds/multisig-kit": "0.1.1",
+    "@sqds/smart-account-core": "^0.1.0",
+    "@types/node": "^22.20.7",
+    "litesvm": "^1.6.2",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.0"
+  },
+  "engines": {
+    "node": "^22.18 || >=24"
+  }
+}
