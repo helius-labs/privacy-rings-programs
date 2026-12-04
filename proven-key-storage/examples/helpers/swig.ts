@@ -160,6 +160,8 @@ export async function createSwig(session: Session, members: readonly Member[]): 
  * The instructions of one transaction. With `members` a role is added for
  * each new member and removed for each dropped one, then the vault runs
  * `instructions` and the role of `authority` signs. All land, or none does.
+ * No action of the acting role is checked, and a role with too few actions
+ * fails the execute after the upload.
  */
 export async function signAsVault(
   session: Session,

@@ -37,7 +37,7 @@ The storage program refuses a ciphertext that does not open and a changed histor
 Ahead of the vote the chain has the record bytes of a rotation only in a copy that the current holders open, and a proposed holder reads them from the upload after the wallet approved them.
 
 - Each listed holder opens every secret of the vault from the record bytes. An upload ahead of the vote would give a proposed holder the secrets with no approval.
-- The approvers read the bytes from a review copy on chain. At a rotation it is encrypted to the current shared viewing key, a key each current holder opens and no proposed holder does. A signer with no entry in the proposed record opens no secret from the bytes.
+- The approvers read the bytes from a review copy on chain. At a rotation it is encrypted to the current shared viewing key, a key each current holder opens and no holder that the rotation adds does. A signer with no entry in the proposed record opens no secret from the bytes.
 - A create has no current key, and its review copy is plain. [The specification](spec.md#a-proposed-holder-reads-the-secrets-after-the-vote) names the one create without a review copy.
 - The approval names the hash of the bytes, and the program [refuses an upload with other bytes](spec.md#properties). An approver that cannot get the bytes must not vote.
 - The uploader sends the bytes after the vote. They stay on chain when the execute fails.

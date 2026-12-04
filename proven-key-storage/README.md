@@ -2,7 +2,7 @@
 
 Keeps the shared viewing secret and the nullifier secret of a vault on chain, encrypted to each holder of the wallet behind it.
 
-The storage program in `program/` accepts a record only with a Groth16 proof that each listed viewing public key opens the shared viewing secret, and only when each listed key is the registered viewing key of its holder. Holders that do not trust each other can rely on the record. [`docs/design.md`](docs/design.md) has the reasons and the trust model, [`docs/spec.md`](docs/spec.md) the flow, the properties and the limits, and [`docs/reference.md`](docs/reference.md) the exact byte layouts, instructions and checks.
+The storage program in `program/` accepts a record only with a Groth16 proof that each listed viewing public key opens the shared viewing secret, and only when each listed key is the registered viewing key of its holder. Holders that do not trust each other can rely on the record. The sibling [`shared-key-storage`](../shared-key-storage/) package stores the record on SPL Record with no proof. [`docs/design.md`](docs/design.md) has the reasons and the trust model, [`docs/spec.md`](docs/spec.md) the flow, the properties and the limits, and [`docs/reference.md`](docs/reference.md) the exact byte layouts, instructions and checks.
 
 ## Parts
 
