@@ -66,11 +66,6 @@ export type SolanaRpc = Rpc<SolanaRpcApi>;
 export const DEPOSIT = 10_000_000n;
 /** Lamports for the vault's own rent and fees: registry record, pointer, SPP fees. */
 export const VAULT_SOL = 20_000_000n;
-/**
- * The Swig roles' recurring SOL budget for rent and fees paid by the Swig's
- * wallet address: 0.05 SOL per about a day of slots.
- */
-export const SWIG_BUDGET = { lamports: 50_000_000n, window: 216_000n };
 
 const NETWORKS: Readonly<Record<string, "devnet" | "mainnet">> = {
   EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG: "devnet",

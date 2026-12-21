@@ -1,4 +1,4 @@
-/** Steps shared by the Squads and Swig network tests. */
+/** Steps shared by the Squads network tests. */
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 

@@ -20,7 +20,7 @@ An update that changes who can read the key belongs in the same transaction
 as the wallet's signer change; the SDK does not build that part.
 
 The [examples](../examples/) wrap these instructions for Squads smart
-accounts and Swig wallets, and show how to spend from the vault with the
+accounts, and show how to spend from the vault with the
 recovered keys.
 
 Use Node.js 24+. Run `pnpm install` from `shared-key-storage/`, which installs

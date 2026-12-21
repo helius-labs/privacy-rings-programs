@@ -1,9 +1,7 @@
 # Shared Key Storage
 
 A Squads smart account whose vault holds private balances in the zolana
-shielded pool (SPP), shared by all of the account's signers. A Swig wallet
-works too, with one view key authority managing the keys and members that
-can each spend.
+shielded pool (SPP), shared by all of the account's signers.
 
 **Why:** private balances are only visible to whoever holds the viewing key.
 For a multisig, every signer needs that key, and it has to change when the
@@ -23,4 +21,4 @@ custom program. A pointer account per vault names the current record.
 | ------------------------ | -------------------------------------------------------------- |
 | [`design.md`](design.md) | Flows, key record format and limitations                       |
 | [`sdk/`](sdk/)           | TypeScript SDK: create, update, remove and recover key records |
-| [`examples/`](examples/) | Squads and Swig helpers, scripts and the network tests         |
+| [`examples/`](examples/) | Squads helpers, scripts and the network tests         |

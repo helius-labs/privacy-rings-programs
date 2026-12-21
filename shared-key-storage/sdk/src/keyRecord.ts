@@ -36,7 +36,7 @@ const addressEncoder = getAddressEncoder();
 const addressDecoder = getAddressDecoder();
 
 export interface KeyEntry {
-  /** The signer's Solana public key: a Squads signer or Swig authority. */
+  /** The signer's Solana public key: a Squads signer. */
   readonly signer: Address;
   /** The signer's tagged X25519 viewing public key. */
   readonly viewingPublicKey: Bytes33;
@@ -52,7 +52,7 @@ export interface EncryptedViewingKey {
 }
 
 export interface KeyRecord {
-  /** The wallet account this record belongs to: Squads Settings or the Swig. */
+  /** The wallet account this record belongs to: the Squads Settings. */
   readonly accountId: Address;
   /** 0 at create, incremented by every rotate. */
   readonly epoch: bigint;

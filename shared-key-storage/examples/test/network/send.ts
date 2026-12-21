@@ -42,7 +42,6 @@ import {
   programConfigAddress,
   SMART_ACCOUNT_PROGRAM_ADDRESS,
 } from "../../helpers/smart-account/program.js";
-import { SWIG_PROGRAM_ADDRESS } from "../../helpers/swig/program.js";
 import { GENESIS_HASH, networkConfig } from "./config.js";
 
 export interface Confirmed {
@@ -70,7 +69,6 @@ async function setupNetwork(): Promise<
     USER_REGISTRY_PROGRAM_ID,
     SMART_ACCOUNT_PROGRAM_ADDRESS,
     RECORD_PROGRAM_ADDRESS,
-    SWIG_PROGRAM_ADDRESS,
   ]) {
     const { value } = await client.solanaRpc
       .getAccountInfo(program, { encoding: "base64" })

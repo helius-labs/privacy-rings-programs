@@ -4,7 +4,7 @@
  * instructions of the wallet program that signs for the vault.
  *
  * `accountId` is the wallet account a key record is bound to (the Squads
- * Settings or the Swig account), `vault` the address that signs for it and
+ * Settings account), `vault` the address that signs for it and
  * owns the shielded UTXOs, and `signers` the wallet's members.
  */
 import type { Address } from "@solana/kit";

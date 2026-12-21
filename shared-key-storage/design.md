@@ -1,6 +1,13 @@
 # Private Smart Account (Client)
 
-A Squads smart account holds private balances in the zolana shielded pool (SPP). Every signer can view them through a shared viewing key. Whenever the account is created or its signers change, the signer making the change uploads a key record to an SPL Record account, with that key encrypted to every signer. No program or proof checks the encryption.
+A Squads smart account holds private balances in the privacy rings (SPP). Every signer can view the private smart account balance through a shared viewing key. Smart account key addition or rotation encrypts the shared viewing key to the new key. The spl record program stores the data, it does not check correctness of the encrypted data.
+
+### Properties:
+
+1. **Unchecked shared key ciphertext**, checks are client only. We assume that all  smart account member keys are owned by 1 entity.
+2. **Rotation** flow is executed in the client and not enforced by the program.
+3. **Removed signers** keep the viewing secrets and nullfier.
+4. **Added signers** receive the full key history and can view every earlier balance.
 
 ## Flows
 
@@ -44,22 +51,10 @@ The recovered keys let a signer view and spend the vault's private balance. The 
 
 ## Key Record
 
-Key records are opaque bytes in SPL Record accounts; nothing on chain parses or validates KeyRecord, and no custom program is involved. New records are uploaded in chunks into a separate Record account while the current record stays current, then frozen by handing the account's authority to the vault. The vault's pointer, a Record account at `createWithSeed(vault, "key-record-pointer", Record)`, names the current record and the SHA-256 of its bytes. A threshold of signers atomically publishes a new record together with the user-registry update and any Squads settings changes: the publication rewrites the pointer and closes the replaced record, whose rent goes to the vault. All of these changes are atomic. Current signers recover every old viewing key directly from the latest record.
-
-The Record program only enforces that an account's authority writes and closes it. A publication's instructions use that so the Record and System programs reject three cases:
-
-- It sets the new record's authority to the vault, which the record must already have. That changes nothing, but it fails unless the record exists and is frozen under the vault.
-- The first publication allocates the pointer, which fails if the vault already has one.
-- A later publication closes the record it replaces, which fails if that record is already closed. A publication approved against an older record therefore cannot land.
-
-The rest is client-side. Approvers check the frozen upload's bytes and the exact instructions before signing. Readers accept a record only if the pointer and the record are Record accounts controlled by the vault and the record's bytes match the pointer's hash.
-
-A client checks that the current record's `shared_viewing_pubkey` equals the vault's registered `viewing_pubkey` and its entry signers equal the Squads `Settings.signers`. Approvers check their own encrypted entries before signing. Nothing on chain validates the ciphertexts.
-
 ```rust
 /// Borsh-serialized key record, stored as the data of an SPL Record account.
 pub struct KeyRecord {
-    /// The wallet account this record belongs to: Squads Settings or the Swig.
+    /// The wallet account this record belongs to: the Squads Settings.
     pub account_id: Pubkey,
     /// 0 at create, incremented by every rotate.
     pub epoch: u64,
@@ -94,24 +89,11 @@ pub struct EncryptedViewingKey {
 }
 ```
 
-A key record is `177 + 97 · N + 65 · H` bytes for N signers and H old viewing keys. The client requires H to equal the epoch. Historical key i uses HKDF info `OLD_KEY_INFO || LE32(i)`, distinct from the signer and nullifier domains and from every other old-key index. Decryption checks every secret against its advertised public key. These checks are entirely client-side.
-
-## Swig
-
-A Swig wallet can hold the vault instead of a Squads smart account. Its wallet address is the vault, and the key record is bound to the Swig account. Swig has no threshold: each role acts alone. So the roles split the work by permission, and Swig enforces the split on chain:
-
-- **View key authority**: the root role. Only it can register the vault, publish key records and add or remove members. It always has an entry in the key record, because a rotation must decrypt the current record.
-- **Members**: every other role. Each can spend through the shielded pool on its own, but cannot write key records, the user registry or membership.
-
-The flows are the same, with the view key authority in place of a threshold of signers: it creates the Swig and record 0, registers, and rotates by publishing the new record and changing the member roles in one transaction. A spend needs one member's signature.
+Size  `177 + 97 · N + 65 · H` 
 
 ## Limitations
 
-1. Nothing checks the ciphertexts. Each approver checks only its own entry, so a bad record can lock other signers out.
-2. Nothing enforces the rotate flow. Changing the Squads signers without publishing a new record leaves added signers without the key and removed signers with it.
-3. Removed signers keep the viewing secrets they received and the nullifier secret, which never rotates.
-4. Added signers receive the full key history and can view every earlier balance.
-5. Membership is public: the signers are listed in the Squads settings.
-6. A signer's new registry viewing key takes effect only at the next rotation.
-7. A replaced record's rent goes to the vault, not back to whoever paid for the upload.
-8. With Swig, any one member can spend and the view key authority alone controls keys and membership. Losing its key freezes both, since the root role cannot be removed.
+1. Added signers receive the full key history and can view every earlier balance.
+2. Membership is public: the signers are listed in the Squads settings.
+3. A signer's new registry viewing key takes effect only at the next rotation.
+4. A replaced record's rent goes to the vault, not back to whoever paid for the upload.
