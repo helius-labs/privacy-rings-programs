@@ -19,7 +19,7 @@ export const SIGNER_KEM_CIPHERTEXT_LENGTH = 1568;
 /** The 31-byte nullifier secret; it always fits the BN254 field. */
 export const NULLIFIER_SECRET_LENGTH = 31;
 
-/** The scheme a tag byte opens, or an error for a tag with no known sizes. */
+/** The scheme a tag byte names, or an error for a tag with no known sizes. */
 export function viewingSchemeOf(tag: number): ViewingScheme {
   switch (tag) {
     case ViewingScheme.X25519:

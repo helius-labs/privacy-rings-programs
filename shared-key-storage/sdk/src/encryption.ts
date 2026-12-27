@@ -32,7 +32,7 @@ export const AES_GCM_TAG_LENGTH = 16;
 /** The random salt stored with every ciphertext under the shared secret. */
 export const HKDF_SALT_LENGTH = 16;
 
-/** Which secret an encryption carries, so one kind cannot open as another. */
+/** Which secret an encryption carries, so one kind cannot decrypt as another. */
 export const SecretKind = Object.freeze({
   Nullifier: 0,
   X25519ViewingKey: 1,
@@ -145,7 +145,7 @@ function aes256GcmDecrypt(
 
 const ZERO_NONCE = new Uint8Array(12);
 
-/** An entry encrypted to a signer: the KEM ciphertext and the sealed secret. */
+/** An entry encrypted to a signer: the KEM ciphertext and the encrypted secret. */
 export interface EntryCiphertext {
   readonly kemCiphertext: Uint8Array;
   /** The secret's encryption followed by its 16-byte tag. */
@@ -170,7 +170,7 @@ export function encryptToSigner(
   }
 }
 
-/** Opens an entry with the signer's own keypair; throws if it fails to authenticate. */
+/** Decrypts an entry with the signer's own keypair; throws if it fails to authenticate. */
 export function decryptFromSigner(
   kemKeypair: MlKemKeypair,
   context: Uint8Array,
@@ -237,7 +237,7 @@ export function encryptUnderSharedSecret(
   }
 }
 
-/** Opens what `encryptUnderSharedSecret` wrote; throws if it fails to authenticate. */
+/** Decrypts what `encryptUnderSharedSecret` wrote; throws if it fails to authenticate. */
 export function decryptUnderSharedSecret(
   sharedSecret: Uint8Array,
   scope: EncryptionScope,

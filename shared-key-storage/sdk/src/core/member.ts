@@ -27,7 +27,7 @@ export function memberFromShieldedKeypair(
 }
 
 /**
- * The ML-KEM-1024 key a member opens its key record entry with, derived from
+ * The ML-KEM-1024 key a member decrypts its key record entry with, derived from
  * its own keypair. The caller destroys it.
  */
 export function deriveMemberKemKeypair(member: Member): MlKemKeypair {
@@ -63,7 +63,7 @@ export function memberToKeyRecipient(member: Member): KeyRecipient {
   }));
 }
 
-/** The shared secrets of `record`, opened with `member`'s own ML-KEM key. */
+/** The shared secrets of `record`, decrypted with `member`'s own ML-KEM key. */
 export function recoverMemberSharedSecrets(
   record: KeyRecord,
   member: Member,

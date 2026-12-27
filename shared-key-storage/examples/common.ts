@@ -1,7 +1,6 @@
 /**
  * What the examples share: the connection, the four example members, sending
- * transactions, the key record upload, the recovery assertion and the vault's
- * shielded balance.
+ * transactions, the key record upload and the vault's shielded balance.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -34,7 +33,6 @@ import {
 } from "@solana/kit";
 import { SOL_MINT, Wallet, createSprClient, syncWallet } from "@heliuslabs/spr";
 import { SignedTeePolicy, type SprClient } from "@heliuslabs/spr/client";
-import { getRegisterInstructionAsync } from "@heliuslabs/spr/instructions";
 import { DepositAsset, depositInstruction } from "@heliuslabs/spr/interface";
 import {
   ShieldedAddress,
@@ -48,17 +46,10 @@ import {
   type LocalShieldedKeys,
 } from "@heliuslabs/spr/transaction";
 import {
-  destroyVaultSecrets,
-  fetchRegisteredViewingPublicKey,
-  type KeyRecipient,
-  type KeyRecord,
   type RecordUpload,
   type Member,
   memberFromShieldedKeypair,
-  memberToKeyRecipient,
-  prepareKeyRecordUpload,
   SYSTEM_PROGRAM_ADDRESS,
-  type VaultSecrets,
 } from "@heliuslabs/shared-key-storage";
 
 export type SolanaRpc = Rpc<SolanaRpcApi>;
@@ -81,22 +72,22 @@ export interface NamedMember extends Member {
 export interface Session {
   readonly client: SprClient;
   readonly rpc: SolanaRpc;
-  /** Your wallet: pays every fee and rent. It is also Alice's signer. */
+  /** Your wallet: pays every fee and rent. It is also Keypair 1's signer. */
   readonly wallet: KeyPairSigner;
   /**
    * Your wallet as a member: the same signer with the shielded keypair
-   * derived from its secret key, which opens its key record entries.
+   * derived from its secret key, which decrypts its key record entries.
    */
-  readonly alice: NamedMember;
+  readonly keypair1: NamedMember;
   /**
    * Three more members. A real wallet's members are separate people; here
    * their keys are derived from your wallet's secret key, so every script
-   * can act as each of them without storing keys. Bob and Carol are members
-   * from the start; a rotation swaps Carol and Dave.
+   * can act as each of them without storing keys. Keypair 2 and Keypair 3 are members
+   * from the start; a rotation swaps Keypair 3 and Keypair 4.
    */
-  readonly bob: NamedMember;
-  readonly carol: NamedMember;
-  readonly dave: NamedMember;
+  readonly keypair2: NamedMember;
+  readonly keypair3: NamedMember;
+  readonly keypair4: NamedMember;
 }
 
 /**
@@ -172,10 +163,10 @@ async function loadKeypair(
     const seed = bytes.subarray(0, 32);
     return {
       wallet,
-      alice: { signer: wallet, shieldedKeypair: keypair, name: "Alice" },
-      bob: derivedMember(seed, "Bob"),
-      carol: derivedMember(seed, "Carol"),
-      dave: derivedMember(seed, "Dave"),
+      keypair1: { signer: wallet, shieldedKeypair: keypair, name: "Keypair 1" },
+      keypair2: derivedMember(seed, "Keypair 2"),
+      keypair3: derivedMember(seed, "Keypair 3"),
+      keypair4: derivedMember(seed, "Keypair 4"),
     };
   } finally {
     bytes.fill(0);
@@ -294,60 +285,6 @@ export async function balance(
   return value;
 }
 
-/**
- * Registers `member`'s own keys in the user registry unless they are there.
- * A rotation reads every kept signer's viewing key from the registry, so each
- * signer must be registered with the key its shielded keypair holds.
- */
-export async function ensureRegistered(
-  { client, rpc, wallet }: Session,
-  member: Member,
-): Promise<void> {
-  const viewingPublicKey = member.shieldedKeypair
-    .v1()
-    .viewingPublicKey()
-    .toBytes();
-  const registered = await fetchRegisteredViewingPublicKey(
-    client,
-    member.signer.address,
-  );
-  if (registered !== undefined) {
-    assert.deepEqual(
-      registered,
-      viewingPublicKey,
-      `${member.signer.address} is registered with another viewing key`,
-    );
-    return;
-  }
-  const register = await getRegisterInstructionAsync({
-    owner: member.signer,
-    payer: wallet,
-    nullifierPublicKey: member.shieldedKeypair.v1().nullifierPublicKey(),
-    viewingPublicKey,
-  });
-  console.log(
-    `registered ${member.signer.address}: ${await send(rpc, wallet, [register])}`,
-  );
-}
-
-/**
- * Uploads `record` into a new Record account in chunks and freezes it under
- * `vault`. Returns the account's address.
- */
-export async function uploadKeyRecord(
-  { rpc, wallet }: Pick<Session, "rpc" | "wallet">,
-  vault: Address,
-  record: KeyRecord,
-): Promise<Address> {
-  const prepared = await prepareKeyRecordUpload({
-    vault,
-    payer: wallet,
-    record,
-  });
-  await sendUpload({ rpc, wallet }, prepared);
-  return prepared.address;
-}
-
 /** Sends the transactions of a prepared upload, in order. */
 export async function sendUpload(
   { rpc, wallet }: Pick<Session, "rpc" | "wallet">,
@@ -366,83 +303,16 @@ export async function sendUpload(
  * The example members that are among `signers`, and the ones that are not.
  */
 export function membersAmong(
-  { alice, bob, carol, dave }: Session,
+  { keypair1, keypair2, keypair3, keypair4 }: Session,
   signers: readonly Address[],
 ): Readonly<{ members: NamedMember[]; others: NamedMember[] }> {
-  const all = [alice, bob, carol, dave];
+  const all = [keypair1, keypair2, keypair3, keypair4];
   const isSigner = (member: NamedMember) =>
     signers.includes(member.signer.address);
   return {
     members: all.filter(isSigner),
     others: all.filter((member) => !isSigner(member)),
   };
-}
-
-/** `member` as a key record recipient. */
-export function recipient(member: Member): KeyRecipient {
-  return memberToKeyRecipient(member);
-}
-
-/**
- * Asserts that each of `members` recovers the shared keys from the vault's
- * current key record, and each of `removed` does not. `recover` is the
- * wallet's recover helper.
- */
-export async function assertMembersRecover(
-  input: Readonly<{
-    members: readonly NamedMember[];
-    removed?: readonly NamedMember[];
-    expected: KeyRecord;
-    recover: (member: Member) => Promise<VaultSecrets>;
-  }>,
-): Promise<void> {
-  for (const member of input.members) {
-    const recovered = await input.recover(member);
-    try {
-      assertRecovered(member.name, recovered, input.expected);
-    } finally {
-      destroyVaultSecrets(recovered);
-    }
-  }
-  for (const member of input.removed ?? []) {
-    await assert.rejects(
-      input.recover(member),
-      /no entry/,
-      `${member.name} is no longer a member`,
-    );
-    console.log(`${member.name} cannot recover: it has no entry`);
-  }
-}
-
-/**
- * Asserts that `recovered`, what a member recovered from the vault's current
- * key record, is the record `expected` and holds its keys: the shared viewing
- * key, the nullifier key and one viewing key per epoch.
- */
-function assertRecovered(
-  name: string,
-  recovered: VaultSecrets,
-  expected: KeyRecord,
-): void {
-  assert.deepEqual(recovered.record, expected, "the current key record");
-  assert.deepEqual(
-    recovered.sharedSecrets.viewingKey.publicKey().toBytes(),
-    expected.sharedViewingPublicKey,
-    "the recovered shared viewing key",
-  );
-  assert.deepEqual(
-    recovered.sharedSecrets.nullifierKey.publicKey(),
-    expected.nullifierPublicKey,
-    "the recovered nullifier key",
-  );
-  assert.equal(
-    BigInt(recovered.viewingKeys.length),
-    expected.epoch + 1n,
-    "one viewing key for the current epoch and each earlier one",
-  );
-  console.log(
-    `${name} recovered key record ${expected.epoch}: ${recovered.viewingKeys.length} viewing key(s)`,
-  );
 }
 
 /** Deposits `DEPOSIT` into the vault's shielded address. */

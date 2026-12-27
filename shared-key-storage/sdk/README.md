@@ -14,7 +14,7 @@ The vault that owns a record is usually a PDA of a wallet program. Create,
 update and remove return the instructions the vault signs; wrap them in the
 wallet program's own instruction. They depend only on their input, so an
 approver can build them again and compare them with what it is asked to sign
-(`checkProposedKeyRecord`, `checkMemberEntryOpens`, `checkInstructionsMatch`).
+(`checkProposedKeyRecord`, `checkMemberEntryDecrypts`, `checkInstructionsMatch`).
 
 An update that changes who can read the key belongs in the same transaction
 as the wallet's signer change; the SDK does not build that part.

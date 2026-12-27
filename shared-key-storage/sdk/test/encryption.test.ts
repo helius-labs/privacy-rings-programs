@@ -136,7 +136,7 @@ describe("encryption under the shared secret", () => {
     assert.notDeepEqual(firstCiphertext, secondCiphertext);
   });
 
-  it("fails to open in another place, index or secret", () => {
+  it("fails to decrypt in another place, index or secret", () => {
     const ciphertextWithSalt = encryptUnderSharedSecret(
       secret,
       encryptionScope,
@@ -180,7 +180,7 @@ describe("encryption under the shared secret", () => {
     );
   });
 
-  it("fails to open a modified ciphertext, salt or tag", () => {
+  it("fails to decrypt a modified ciphertext, salt or tag", () => {
     const ciphertextWithSalt = encryptUnderSharedSecret(
       secret,
       encryptionScope,
@@ -274,7 +274,7 @@ describe("encryption to a signer", () => {
     }
   });
 
-  it("fails to open for another keypair or a modified ciphertext", () => {
+  it("fails to decrypt for another keypair or a modified ciphertext", () => {
     const entry = encryptToSigner(
       signerKemKeypair.publicKey(),
       context,

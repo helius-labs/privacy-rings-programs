@@ -32,7 +32,7 @@ import {
   memberFromShieldedKeypair,
   memberToKeyRecipient,
 } from "../src/core/member.js";
-import { checkMemberEntryOpens } from "../src/core/recover.js";
+import { checkMemberEntryDecrypts } from "../src/core/recover.js";
 import {
   createFakeSprClient,
   seedPublishedRecord,
@@ -50,7 +50,7 @@ function createTestMember(): TestMember {
   return { address: keypair.shieldedAddress().solanaAddress(), keypair };
 }
 
-/** The ML-KEM key `member` opens its entry with; it lives as long as the test. */
+/** The ML-KEM key `member` decrypts its entry with; it lives as long as the test. */
 function kemKeypairOf(member: TestMember): MlKemKeypair {
   return deriveMemberKemKeypair(memberFromShieldedKeypair(member.keypair));
 }
@@ -107,7 +107,7 @@ async function approveProposedKeyRecord(
     record,
     uploadAddress,
   });
-  checkMemberEntryOpens(record, memberFromShieldedKeypair(approver.keypair));
+  checkMemberEntryDecrypts(record, memberFromShieldedKeypair(approver.keypair));
 }
 
 function createKeyRecordFixture(

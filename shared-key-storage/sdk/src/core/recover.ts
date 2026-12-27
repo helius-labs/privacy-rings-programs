@@ -32,9 +32,12 @@ export function recoverVaultSecrets(
 }
 
 /**
- * Checks that `member`'s entry in `record` opens to keys matching the record,
+ * Checks that `member`'s entry in `record` decrypts to keys matching the record,
  * including every old viewing key.
  */
-export function checkMemberEntryOpens(record: KeyRecord, member: Member): void {
+export function checkMemberEntryDecrypts(
+  record: KeyRecord,
+  member: Member,
+): void {
   destroyVaultSecrets(recoverVaultSecrets(record, member));
 }

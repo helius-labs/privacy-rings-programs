@@ -14,7 +14,7 @@ custom program. A pointer account per vault names the current record.
 
 > [!WARNING]
 > **Not for production.** Unaudited example code, and the SPL Record program
-> it uses is unaudited too. Nothing checks on chain that a key record opens
+> it uses is unaudited too. Nothing checks on chain that a key record decrypts
 > for every signer.
 
 | Path                     | Contents                                                       |

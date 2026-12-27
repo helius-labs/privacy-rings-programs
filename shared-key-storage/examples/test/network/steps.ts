@@ -10,7 +10,6 @@ import {
 import type { SprClient } from "@heliuslabs/spr/client";
 import { ShieldedKeypair } from "@heliuslabs/spr/keypair";
 import { DepositAsset, depositInstruction } from "@heliuslabs/spr/interface";
-import { getRegisterInstructionAsync } from "@heliuslabs/spr/instructions";
 
 import {
   decodeRecordAccount,
@@ -19,10 +18,17 @@ import {
   type KeyRecord,
   type Member,
   memberFromShieldedKeypair,
+  memberToKeyRecipient,
   type RecordUpload,
   type VaultRegistry,
 } from "@heliuslabs/shared-key-storage";
+import { fetchSettings } from "../../helpers/smart-account/account.js";
+import {
+  ALL_PERMISSIONS,
+  executeTransactionSyncV2Instruction,
+} from "../../helpers/smart-account/program.js";
 import { vaultKeys } from "../../helpers/spend.js";
+import { createSmartAccount } from "../flows.js";
 import { send, transferSol } from "./send.js";
 
 /**
@@ -60,11 +66,8 @@ export async function uploadRecord(
   }
 }
 
-/**
- * Registers `count` fresh members. Each registers its own keys, because rotate
- * reads kept signers' viewing keys from the registry.
- */
-export async function registeredMembers(
+/** `count` fresh members; their leftover SOL returns to the payer afterwards. */
+export async function freshMembers(
   client: SprClient,
   payer: TransactionSigner,
   count: number,
@@ -83,19 +86,6 @@ export async function registeredMembers(
       }
     }
   });
-  for (const member of members) {
-    await send(client, payer, [
-      await getRegisterInstructionAsync({
-        owner: member.signer,
-        payer,
-        nullifierPublicKey: member.shieldedKeypair.v1().nullifierPublicKey(),
-        viewingPublicKey: member.shieldedKeypair
-          .v1()
-          .viewingPublicKey()
-          .toBytes(),
-      }),
-    ]);
-  }
   return members;
 }
 
@@ -140,4 +130,51 @@ export async function depositToVault(
       ],
     }),
   ]);
+}
+
+/** Keypair 1 creates a 2-of-2 account for Keypair 1 and Keypair 2 and funds its vault. */
+export async function createTwoOfTwo(
+  client: SprClient,
+  payer: TransactionSigner,
+  members: readonly Member[],
+  t: TestContext,
+) {
+  const [keypair1, keypair2] = members;
+  assert(keypair1 && keypair2);
+  // The creator pays Squads' account rent; the sponsor pays transaction fees.
+  await send(client, payer, [
+    transferSol(payer, keypair1.signer.address, 30_000_000n),
+  ]);
+  const created = await createSmartAccount({
+    client,
+    creator: keypair1.signer,
+    threshold: 2,
+    signers: [keypair1, keypair2].map((member) => ({
+      ...memberToKeyRecipient(member),
+      permissions: ALL_PERMISSIONS,
+    })),
+  });
+  // The vault pays the registry rent and the SPP fees inside the Squads CPIs.
+  t.after(async () => {
+    const balance = await client.getBalance(created.vault);
+    if (balance === 0n) return;
+    const settings = await fetchSettings(client, created.settings);
+    const approvers = members
+      .filter((member) =>
+        settings.signers.some(({ key }) => key === member.signer.address),
+      )
+      .map((member) => member.signer);
+    await send(client, payer, [
+      await executeTransactionSyncV2Instruction({
+        settings: created.settings,
+        approvers,
+        inner: [transferSol(created.vault, payer.address, balance)],
+      }),
+    ]);
+  });
+  await send(client, payer, [
+    created.instruction,
+    transferSol(payer, created.vault, 20_000_000n),
+  ]);
+  return created;
 }
