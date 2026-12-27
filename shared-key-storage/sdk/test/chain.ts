@@ -22,12 +22,12 @@ import { FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { type RecordUpload, type StorageRpc } from "../src/record/storage.js";
 import { RECORD_PROGRAM_ADDRESS } from "../src/record/program.js";
 
-export const RECORD_SO = fixture("spl_record.so");
+export const RECORD_PROGRAM_BINARY_PATH = fixturePath("spl_record.so");
 /** The fee of a transaction with one signature. */
-export const FEE = 5000n;
+export const SINGLE_SIGNATURE_FEE_LAMPORTS = 5000n;
 const transactionEncoder = getTransactionEncoder();
 
-function fixture(name: string): string {
+function fixturePath(name: string): string {
   return fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 }
 
@@ -36,10 +36,13 @@ export class Chain {
   readonly svm = new LiteSVM();
 
   constructor() {
-    this.svm.addProgramFromFile(RECORD_PROGRAM_ADDRESS, RECORD_SO);
+    this.svm.addProgramFromFile(
+      RECORD_PROGRAM_ADDRESS,
+      RECORD_PROGRAM_BINARY_PATH,
+    );
   }
 
-  async wallet(sol = 10n): Promise<KeyPairSigner> {
+  async createFundedSigner(sol = 10n): Promise<KeyPairSigner> {
     const signer = await generateKeyPairSigner();
     this.svm.airdrop(signer.address, lamports(sol * 1_000_000_000n));
     return signer;
@@ -49,18 +52,21 @@ export class Chain {
   get rpc(): StorageRpc {
     const svm = this.svm;
     return {
-      getAccountInfo: (account: Address) => ({
+      getAccountInfo: (accountAddress: Address) => ({
         send: async () => {
-          const found = svm.getAccount(account);
+          const account = svm.getAccount(accountAddress);
           return {
             context: { slot: 0n },
-            value: found.exists
+            value: account.exists
               ? {
-                  data: [Buffer.from(found.data).toString("base64"), "base64"],
-                  executable: found.executable,
-                  lamports: found.lamports,
-                  owner: found.programAddress,
-                  space: BigInt(found.data.length),
+                  data: [
+                    Buffer.from(account.data).toString("base64"),
+                    "base64",
+                  ],
+                  executable: account.executable,
+                  lamports: account.lamports,
+                  owner: account.programAddress,
+                  space: BigInt(account.data.length),
                 }
               : null,
           };
@@ -69,19 +75,19 @@ export class Chain {
     } as unknown as StorageRpc;
   }
 
-  balance(account: Address): bigint {
-    return this.svm.getBalance(account) ?? 0n;
+  balance(accountAddress: Address): bigint {
+    return this.svm.getBalance(accountAddress) ?? 0n;
   }
 
-  exists(account: Address): boolean {
-    return this.svm.getAccount(account).exists;
+  exists(accountAddress: Address): boolean {
+    return this.svm.getAccount(accountAddress).exists;
   }
 
   /** The account's data; fails if it does not exist. */
-  data(account: Address): Uint8Array {
-    const found = this.svm.getAccount(account);
-    if (!found.exists) throw new Error(`${account} does not exist`);
-    return found.data;
+  accountData(accountAddress: Address): Uint8Array {
+    const account = this.svm.getAccount(accountAddress);
+    if (!account.exists) throw new Error(`${accountAddress} does not exist`);
+    return account.data;
   }
 
   /** Signs with `feePayer` plus `signers` and returns the wire size. */
@@ -92,29 +98,35 @@ export class Chain {
   ): Promise<number> {
     const message = pipe(
       createTransactionMessage({ version: 0 }),
-      (m) => setTransactionMessageFeePayerSigner(feePayer, m),
-      (m) => this.svm.setTransactionMessageLifetimeUsingLatestBlockhash(m),
-      (m) =>
+      (message) => setTransactionMessageFeePayerSigner(feePayer, message),
+      (message) =>
+        this.svm.setTransactionMessageLifetimeUsingLatestBlockhash(message),
+      (message) =>
         appendTransactionMessageInstructions(
-          instructions.map((ix) => addSignersToInstruction([...signers], ix)),
-          m,
+          instructions.map((instruction) =>
+            addSignersToInstruction([...signers], instruction),
+          ),
+          message,
         ),
     );
     const transaction = await signTransactionMessageWithSigners(message);
-    const result = this.svm.sendTransaction(transaction);
-    if (result instanceof FailedTransactionMetadata) {
-      throw new Error(`transaction failed: ${result.toString()}`);
+    const transactionResult = this.svm.sendTransaction(transaction);
+    if (transactionResult instanceof FailedTransactionMetadata) {
+      throw new Error(`transaction failed: ${transactionResult.toString()}`);
     }
     this.svm.expireBlockhash();
     return transactionEncoder.encode(transaction).length;
   }
 
-  async upload(
+  async sendRecordUpload(
     payer: KeyPairSigner,
-    upload: RecordUpload,
-    count = upload.transactions.length,
+    recordUpload: RecordUpload,
+    transactionCount = recordUpload.transactions.length,
   ): Promise<void> {
-    for (const instructions of upload.transactions.slice(0, count)) {
+    for (const instructions of recordUpload.transactions.slice(
+      0,
+      transactionCount,
+    )) {
       await this.send(payer, instructions);
     }
   }

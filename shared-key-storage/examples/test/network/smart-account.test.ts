@@ -13,9 +13,9 @@ import { ShieldedKeypair, initializePoseidon } from "@heliuslabs/spr/keypair";
 import { LocalShieldedKeys } from "@heliuslabs/spr/transaction";
 
 import {
+  deriveMemberKemKeypair,
   type Member,
-  memberKemKeypair,
-  memberRecipient,
+  memberToKeyRecipient,
   prepareKeyRecordUpload,
   recoverSharedSecrets,
 } from "@heliuslabs/shared-key-storage";
@@ -64,7 +64,7 @@ async function createTwoOfTwo(
     creator: alice.signer,
     threshold: 2,
     signers: [alice, bob].map((member) => ({
-      ...memberRecipient(member),
+      ...memberToKeyRecipient(member),
       permissions: ALL_PERMISSIONS,
     })),
   });
@@ -119,7 +119,7 @@ test(
     // asked to sign; the vault registers the keys and points its storage
     // pointer at the record.
     const firstUpload = await prepareKeyRecordUpload({
-      owner: created.vault,
+      vault: created.vault,
       payer,
       record: created.record,
     });
@@ -158,7 +158,7 @@ test(
     const vault = vaultKeys(
       client,
       created.vault,
-      bobKeys.secrets,
+      bobKeys.sharedSecrets,
       bobKeys.viewingKeys,
     );
     await depositToVault(client, payer, vault.address, 10_000_000n);
@@ -175,7 +175,7 @@ test(
         client,
         settings: created.settings,
         approvers: [alice.signer, bob.signer],
-        secrets: bobKeys.secrets,
+        secrets: bobKeys.sharedSecrets,
         viewingKeys: bobKeys.viewingKeys,
         inputs: funded.balance(SOL_MINT).utxos,
         payments: [
@@ -205,9 +205,9 @@ test(
       keep: [alice.signer.address],
       add: [
         {
-          key: carol.signer.address,
+          signer: carol.signer.address,
           permissions: ALL_PERMISSIONS,
-          kemPublicKey: memberRecipient(carol).kemPublicKey,
+          kemPublicKey: memberToKeyRecipient(carol).kemPublicKey,
         },
       ],
       threshold: 2,
@@ -259,7 +259,7 @@ test(
         recoverSharedSecrets(
           rotation.record,
           bob.signer.address,
-          memberKemKeypair(bob),
+          deriveMemberKemKeypair(bob),
         ),
       /no entry/,
     );
@@ -274,7 +274,7 @@ test(
     const carolVault = vaultKeys(
       client,
       created.vault,
-      carolKeys.secrets,
+      carolKeys.sharedSecrets,
       carolKeys.viewingKeys,
     );
     await syncedSolBalance(
@@ -296,7 +296,7 @@ test(
     const aliceVault = vaultKeys(
       client,
       created.vault,
-      aliceKeys.secrets,
+      aliceKeys.sharedSecrets,
       aliceKeys.viewingKeys,
     );
     const beforeSpend = await syncedSolBalance(
@@ -310,7 +310,7 @@ test(
         client,
         settings: created.settings,
         approvers: [alice.signer, carol.signer],
-        secrets: aliceKeys.secrets,
+        secrets: aliceKeys.sharedSecrets,
         viewingKeys: aliceKeys.viewingKeys,
         inputs: beforeSpend.balance(SOL_MINT).utxos,
         payments: [
@@ -381,7 +381,7 @@ test(
     const carolAfterVault = vaultKeys(
       client,
       created.vault,
-      carolAfter.secrets,
+      carolAfter.sharedSecrets,
       carolAfter.viewingKeys,
     );
     await syncedSolBalance(
@@ -418,7 +418,7 @@ test(
     await assert.rejects(rotateSmartAccount(rotateKeys), /not registered/);
 
     const firstUpload = await prepareKeyRecordUpload({
-      owner: created.vault,
+      vault: created.vault,
       payer,
       record: created.record,
     });
@@ -439,9 +439,9 @@ test(
         keep: [alice.signer.address],
         add: [
           {
-            key: bob.signer.address,
+            signer: bob.signer.address,
             permissions: SmartAccountPermission.Vote,
-            kemPublicKey: memberRecipient(bob).kemPublicKey,
+            kemPublicKey: memberToKeyRecipient(bob).kemPublicKey,
           },
         ],
       }),

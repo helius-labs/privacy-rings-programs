@@ -12,10 +12,10 @@ import { fetchUserRecord } from "@heliuslabs/spr/wallet";
 import { ByteWriter } from "./bytes.js";
 import type { KeyRecord } from "./keyRecord.js";
 
-const UPDATE_KEYS = 2;
+const UPDATE_KEYS_DISCRIMINATOR = 2;
 
 /** The viewing public key `owner` registered, if it is registered. */
-export async function fetchRegisteredViewingKey(
+export async function fetchRegisteredViewingPublicKey(
   client: SprClient,
   owner: Address,
 ): Promise<Bytes33 | undefined> {
@@ -24,17 +24,17 @@ export async function fetchRegisteredViewingKey(
 }
 
 /**
- * Registry `register` of the vault with the record's public keys. The vault
- * owns and pays for the registry record. It fails on chain once the vault is
+ * Registry `register` of `owner` with the record's public keys. `owner`
+ * owns and pays for the registry record. It fails on chain once `owner` is
  * registered.
  */
-export function registerVaultKeysInstruction(
-  vault: Address,
+export function registerKeysInstruction(
+  owner: Address,
   record: KeyRecord,
 ): Promise<Instruction> {
   return getRegisterInstructionAsync({
-    owner: vault,
-    payer: vault,
+    owner,
+    payer: owner,
     nullifierPublicKey: record.nullifierPublicKey,
     viewingPublicKey: bytes33(record.sharedViewingPublicKey),
   });
@@ -57,6 +57,9 @@ export async function updateKeysInstruction(
       },
       { address: owner, role: AccountRole.READONLY_SIGNER },
     ],
-    data: new ByteWriter().u8(UPDATE_KEYS).bytes(viewingPublicKey).finish(),
+    data: new ByteWriter()
+      .u8(UPDATE_KEYS_DISCRIMINATOR)
+      .bytes(viewingPublicKey)
+      .finish(),
   };
 }

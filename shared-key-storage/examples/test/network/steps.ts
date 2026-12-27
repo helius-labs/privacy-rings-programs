@@ -18,7 +18,7 @@ import {
   fetchVaultRegistry,
   type KeyRecord,
   type Member,
-  memberFromKeypair,
+  memberFromShieldedKeypair,
   type RecordUpload,
   type VaultRegistry,
 } from "@heliuslabs/shared-key-storage";
@@ -71,7 +71,7 @@ export async function registeredMembers(
   t: TestContext,
 ): Promise<Member[]> {
   const members = Array.from({ length: count }, () =>
-    memberFromKeypair(ShieldedKeypair.generate()),
+    memberFromShieldedKeypair(ShieldedKeypair.generate()),
   );
   t.after(async () => {
     for (const member of members) {
@@ -88,8 +88,11 @@ export async function registeredMembers(
       await getRegisterInstructionAsync({
         owner: member.signer,
         payer,
-        nullifierPublicKey: member.keypair.v1().nullifierPublicKey(),
-        viewingPublicKey: member.keypair.v1().viewingPublicKey().toBytes(),
+        nullifierPublicKey: member.shieldedKeypair.v1().nullifierPublicKey(),
+        viewingPublicKey: member.shieldedKeypair
+          .v1()
+          .viewingPublicKey()
+          .toBytes(),
       }),
     ]);
   }
@@ -112,8 +115,8 @@ export function publishedRegistry(
   upload: RecordUpload,
 ): VaultRegistry {
   return {
-    viewingPublicKey: record.sharedViewingPublicKey,
-    current: { address: upload.address, record },
+    registeredViewingPublicKey: record.sharedViewingPublicKey,
+    publishedKeyRecord: { address: upload.address, record },
   };
 }
 

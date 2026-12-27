@@ -4,14 +4,14 @@ import type { SprClient } from "@heliuslabs/spr/client";
 
 import {
   type Member,
-  recoverRecordKeys,
+  recoverVaultSecrets,
   type VaultSecrets,
 } from "@heliuslabs/shared-key-storage";
 import { fetchCurrentKeyRecord, fetchSettings } from "./account.js";
 
 /**
  * Recovers the shared secrets of the current key record, and the viewing
- * keys of every previous epoch, current first; see `recoverRecordKeys`.
+ * keys of every previous epoch, current first; see `recoverVaultSecrets`.
  */
 export async function recoverSmartAccountVaultKeys(
   input: Readonly<{
@@ -25,5 +25,5 @@ export async function recoverSmartAccountVaultKeys(
     input.settings,
     await fetchSettings(input.client, input.settings),
   );
-  return recoverRecordKeys(record, input.member);
+  return recoverVaultSecrets(record, input.member);
 }

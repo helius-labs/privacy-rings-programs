@@ -25,13 +25,13 @@ export const SYSTEM_PROGRAM_ADDRESS = address(
 /** Record account header: version (1) and authority. */
 export const RECORD_HEADER_SIZE = 1 + 32;
 /** The most data a Record account can hold: the 10 MiB account limit. */
-export const MAX_RECORD_SIZE = 10 * 1024 * 1024 - RECORD_HEADER_SIZE;
+export const MAX_RECORD_DATA_SIZE = 10 * 1024 * 1024 - RECORD_HEADER_SIZE;
 
 const RECORD_VERSION = 1;
-const INITIALIZE = 0;
-const WRITE = 1;
-const SET_AUTHORITY = 2;
-const CLOSE = 3;
+const INITIALIZE_DISCRIMINATOR = 0;
+const WRITE_DISCRIMINATOR = 1;
+const SET_AUTHORITY_DISCRIMINATOR = 2;
+const CLOSE_DISCRIMINATOR = 3;
 const addressDecoder = getAddressDecoder();
 
 /** Splits a Record account into its authority and data, checking the version. */
@@ -44,43 +44,47 @@ export function decodeRecordAccount(bytes: Uint8Array): {
     throw new Error("not an initialized record account");
   }
   const authority = addressDecoder.decode(reader.bytes(32, "authority"));
-  const data = reader.bytes(bytes.length - RECORD_HEADER_SIZE, "data");
+  const recordData = reader.bytes(bytes.length - RECORD_HEADER_SIZE, "data");
   reader.end();
-  return { authority, data };
+  return { authority, data: recordData };
 }
 
 function recordInstruction(
   accounts: readonly AccountMeta[],
-  data: Uint8Array,
+  instructionData: Uint8Array,
 ): Instruction {
-  return { programAddress: RECORD_PROGRAM_ADDRESS, accounts, data };
+  return {
+    programAddress: RECORD_PROGRAM_ADDRESS,
+    accounts,
+    data: instructionData,
+  };
 }
 
 /** `Initialize`: sets the authority of an allocated, uninitialized account. */
 export function recordInitializeInstruction(
-  record: Address,
+  recordAddress: Address,
   authority: Address,
 ): Instruction {
   return recordInstruction(
     [
-      { address: record, role: AccountRole.WRITABLE },
+      { address: recordAddress, role: AccountRole.WRITABLE },
       { address: authority, role: AccountRole.READONLY },
     ],
-    Uint8Array.of(INITIALIZE),
+    Uint8Array.of(INITIALIZE_DISCRIMINATOR),
   );
 }
 
 /** `Write`: the authority writes `bytes` at `offset` in the data. */
 export function recordWriteInstruction(
-  record: Address,
-  authority: AccountMeta,
+  recordAddress: Address,
+  authorityMeta: AccountMeta,
   offset: number,
   bytes: Uint8Array,
 ): Instruction {
   return recordInstruction(
-    [{ address: record, role: AccountRole.WRITABLE }, authority],
+    [{ address: recordAddress, role: AccountRole.WRITABLE }, authorityMeta],
     new ByteWriter()
-      .u8(WRITE)
+      .u8(WRITE_DISCRIMINATOR)
       .u64(BigInt(offset))
       .u32(bytes.length)
       .bytes(bytes)
@@ -90,32 +94,32 @@ export function recordWriteInstruction(
 
 /** `SetAuthority`: the authority hands the account to `newAuthority`. */
 export function recordSetAuthorityInstruction(
-  record: Address,
-  authority: AccountMeta,
+  recordAddress: Address,
+  authorityMeta: AccountMeta,
   newAuthority: Address,
 ): Instruction {
   return recordInstruction(
     [
-      { address: record, role: AccountRole.WRITABLE },
-      authority,
+      { address: recordAddress, role: AccountRole.WRITABLE },
+      authorityMeta,
       { address: newAuthority, role: AccountRole.READONLY },
     ],
-    Uint8Array.of(SET_AUTHORITY),
+    Uint8Array.of(SET_AUTHORITY_DISCRIMINATOR),
   );
 }
 
 /** `CloseAccount`: the authority closes the account and sends its rent on. */
 export function recordCloseInstruction(
-  record: Address,
-  authority: AccountMeta,
+  recordAddress: Address,
+  authorityMeta: AccountMeta,
   destination: Address,
 ): Instruction {
   return recordInstruction(
     [
-      { address: record, role: AccountRole.WRITABLE },
-      authority,
+      { address: recordAddress, role: AccountRole.WRITABLE },
+      authorityMeta,
       { address: destination, role: AccountRole.WRITABLE },
     ],
-    Uint8Array.of(CLOSE),
+    Uint8Array.of(CLOSE_DISCRIMINATOR),
   );
 }

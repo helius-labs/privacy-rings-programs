@@ -49,13 +49,13 @@ import {
 } from "@heliuslabs/spr/transaction";
 import {
   destroyVaultSecrets,
-  fetchRegisteredViewingKey,
+  fetchRegisteredViewingPublicKey,
   type KeyRecipient,
   type KeyRecord,
   type RecordUpload,
   type Member,
-  memberFromKeypair,
-  memberRecipient,
+  memberFromShieldedKeypair,
+  memberToKeyRecipient,
   prepareKeyRecordUpload,
   SYSTEM_PROGRAM_ADDRESS,
   type VaultSecrets,
@@ -135,7 +135,7 @@ function derivedMember(seed: Uint8Array, name: string): NamedMember {
     .update(`shared-key-storage example member ${name}`)
     .digest();
   try {
-    const member = memberFromKeypair(
+    const member = memberFromShieldedKeypair(
       ShieldedKeypair.fromKeypair(
         SigningKey.fromEd25519Bytes(Uint8Array.from(secret) as Bytes32),
       ),
@@ -172,7 +172,7 @@ async function loadKeypair(
     const seed = bytes.subarray(0, 32);
     return {
       wallet,
-      alice: { signer: wallet, keypair, name: "Alice" },
+      alice: { signer: wallet, shieldedKeypair: keypair, name: "Alice" },
       bob: derivedMember(seed, "Bob"),
       carol: derivedMember(seed, "Carol"),
       dave: derivedMember(seed, "Dave"),
@@ -303,8 +303,11 @@ export async function ensureRegistered(
   { client, rpc, wallet }: Session,
   member: Member,
 ): Promise<void> {
-  const viewingPublicKey = member.keypair.v1().viewingPublicKey().toBytes();
-  const registered = await fetchRegisteredViewingKey(
+  const viewingPublicKey = member.shieldedKeypair
+    .v1()
+    .viewingPublicKey()
+    .toBytes();
+  const registered = await fetchRegisteredViewingPublicKey(
     client,
     member.signer.address,
   );
@@ -319,7 +322,7 @@ export async function ensureRegistered(
   const register = await getRegisterInstructionAsync({
     owner: member.signer,
     payer: wallet,
-    nullifierPublicKey: member.keypair.v1().nullifierPublicKey(),
+    nullifierPublicKey: member.shieldedKeypair.v1().nullifierPublicKey(),
     viewingPublicKey,
   });
   console.log(
@@ -337,7 +340,7 @@ export async function uploadKeyRecord(
   record: KeyRecord,
 ): Promise<Address> {
   const prepared = await prepareKeyRecordUpload({
-    owner: vault,
+    vault,
     payer: wallet,
     record,
   });
@@ -377,7 +380,7 @@ export function membersAmong(
 
 /** `member` as a key record recipient. */
 export function recipient(member: Member): KeyRecipient {
-  return memberRecipient(member);
+  return memberToKeyRecipient(member);
 }
 
 /**
@@ -423,12 +426,12 @@ function assertRecovered(
 ): void {
   assert.deepEqual(recovered.record, expected, "the current key record");
   assert.deepEqual(
-    recovered.secrets.viewingKey.publicKey().toBytes(),
+    recovered.sharedSecrets.viewingKey.publicKey().toBytes(),
     expected.sharedViewingPublicKey,
     "the recovered shared viewing key",
   );
   assert.deepEqual(
-    recovered.secrets.nullifierKey.publicKey(),
+    recovered.sharedSecrets.nullifierKey.publicKey(),
     expected.nullifierPublicKey,
     "the recovered nullifier key",
   );

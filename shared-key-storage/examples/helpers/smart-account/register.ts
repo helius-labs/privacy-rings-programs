@@ -59,7 +59,7 @@ export async function registerSmartAccountVaultInstruction(
     inner: await createKeyRecordInstructions({
       vault,
       record: input.record,
-      upload: input.upload,
+      uploadAddress: input.upload,
     }),
   });
 }

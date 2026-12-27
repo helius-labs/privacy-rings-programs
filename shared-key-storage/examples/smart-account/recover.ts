@@ -61,7 +61,12 @@ await assertMembersRecover({
 const [reader] = members;
 if (reader === undefined) throw new Error("no example member is a signer");
 const recovered = await recover(reader);
-const keys = vaultKeys(client, vault, recovered.secrets, recovered.viewingKeys);
+const keys = vaultKeys(
+  client,
+  vault,
+  recovered.sharedSecrets,
+  recovered.viewingKeys,
+);
 try {
   const wallet = await shieldedWallet(client, keys.address, keys.shielded);
   console.log(`vault:    ${vault}`);

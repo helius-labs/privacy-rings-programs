@@ -8,15 +8,15 @@ import {
 import type { SprClient } from "@heliuslabs/spr/client";
 
 import {
-  checkEntryOpens,
   checkInstructionsMatch,
+  checkMemberEntryOpens,
   compareAddresses,
+  extractKeptKeyRecipients,
   type KeyRecord,
-  keptRecipients,
   type Member,
   prepareKeyRecordUpload,
   type RecordUpload,
-  rotatedKeyRecord,
+  rotateKeyRecord,
   updateKeyRecordInstructions,
 } from "@heliuslabs/shared-key-storage";
 import {
@@ -95,8 +95,8 @@ export async function rotateSmartAccountInstructions(
       inner: await updateKeyRecordInstructions({
         vault,
         record,
-        upload: input.upload,
-        predecessor: input.predecessor,
+        uploadAddress: input.upload,
+        predecessorAddress: input.predecessor,
       }),
     }),
   ];
@@ -144,8 +144,8 @@ export async function rotateSmartAccount(
     input.approvers,
   );
   for (const signer of input.add) {
-    if (current.signers.some((entry) => entry.key === signer.key)) {
-      throw new Error(`${signer.key} is already a signer; list it in keep`);
+    if (current.signers.some((entry) => entry.key === signer.signer)) {
+      throw new Error(`${signer.signer} is already a signer; list it in keep`);
     }
   }
   const published = await fetchCurrentKeyRecord(
@@ -153,24 +153,26 @@ export async function rotateSmartAccount(
     input.settings,
     current,
   );
-  const keptKeys = keptRecipients(published.record, input.keep);
+  const keptKeys = extractKeptKeyRecipients(published.record, input.keep);
   const kept: NewSigner[] = keptKeys.map((recipient) => {
-    const signer = current.signers.find((entry) => entry.key === recipient.key);
+    const signer = current.signers.find(
+      (entry) => entry.key === recipient.signer,
+    );
     if (signer === undefined) {
-      throw new Error(`${recipient.key} is not a current signer`);
+      throw new Error(`${recipient.signer} is not a current signer`);
     }
     return { ...recipient, permissions: signer.permissions };
   });
   const next: NewSigner[] = [...kept, ...input.add];
-  const record = rotatedKeyRecord({
+  const record = rotateKeyRecord({
     accountId: input.settings,
-    record: published.record,
+    previousRecord: published.record,
     rotator: input.rotator,
     recipients: next,
   });
   const vault = await smartAccountAddress(input.settings);
   const upload = await prepareKeyRecordUpload({
-    owner: vault,
+    vault,
     payer: input.payer,
     record,
   });
@@ -182,7 +184,10 @@ export async function rotateSmartAccount(
     record,
     upload: upload.address,
     predecessor: published.address,
-    next,
+    next: next.map(({ signer, permissions }) => ({
+      key: signer,
+      permissions,
+    })),
     threshold: input.threshold,
   });
   return { record, upload, instructions };
@@ -253,7 +258,7 @@ export async function checkRotation(
     threshold: input.threshold,
   });
   if (next.some((signer) => signer.key === member.signer.address)) {
-    checkEntryOpens(record, member);
+    checkMemberEntryOpens(record, member);
   }
   checkInstructionsMatch(expected, input.proposed);
 }

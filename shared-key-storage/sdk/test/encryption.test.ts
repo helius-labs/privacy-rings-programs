@@ -12,29 +12,29 @@ import { getAddressEncoder, type Address } from "@solana/kit";
 import { MlKemKeypair, ViewingScheme, bytes64 } from "@heliuslabs/spr/keypair";
 
 import {
-  SALT_LENGTH,
+  AES_GCM_TAG_LENGTH,
+  HKDF_SALT_LENGTH,
   SecretKind,
-  TAG_LENGTH,
   decryptFromSigner,
-  decryptUnderSecret,
+  decryptUnderSharedSecret,
+  encodeEntryContext,
   encryptToSigner,
-  encryptUnderSecret,
-  entryContext,
-  type EncryptionPlace,
+  encryptUnderSharedSecret,
+  type EncryptionScope,
 } from "../src/encryption.js";
 
-const ACCOUNT = "11111111111111111111111111111112" as Address;
-const SIGNER = "11111111111111111111111111111113" as Address;
-const place: EncryptionPlace = {
-  accountId: ACCOUNT,
+const ACCOUNT_ID = "11111111111111111111111111111112" as Address;
+const SIGNER_ADDRESS = "11111111111111111111111111111113" as Address;
+const encryptionScope: EncryptionScope = {
+  accountId: ACCOUNT_ID,
   epoch: 3n,
   kind: SecretKind.X25519ViewingKey,
 };
 
-const utf8 = new TextEncoder();
+const utf8Encoder = new TextEncoder();
 const addressEncoder = getAddressEncoder();
 
-function keypair(): MlKemKeypair {
+function generateKemKeypair(): MlKemKeypair {
   return MlKemKeypair.fromSeed(
     ViewingScheme.MlKem1024,
     bytes64(Uint8Array.from(randomBytes(64))),
@@ -42,36 +42,36 @@ function keypair(): MlKemKeypair {
 }
 
 /** The documented info: label length, label, account, epoch, kind, index. */
-function documentedInfo(index: number): Buffer {
-  const label = utf8.encode("shared-key-storage/key-record/secret/v1");
-  const epoch = Buffer.alloc(8);
-  epoch.writeBigUInt64BE(place.epoch);
+function encodeDocumentedHkdfInfo(index: number): Buffer {
+  const label = utf8Encoder.encode("shared-key-storage/key-record/secret/v1");
+  const epochBytes = Buffer.alloc(8);
+  epochBytes.writeBigUInt64BE(encryptionScope.epoch);
   const indexBytes = Buffer.alloc(4);
   indexBytes.writeUInt32BE(index);
   return Buffer.concat([
     Buffer.from([label.length]),
     label,
-    Buffer.from(addressEncoder.encode(ACCOUNT)),
-    epoch,
-    Buffer.from([place.kind]),
+    Buffer.from(addressEncoder.encode(ACCOUNT_ID)),
+    epochBytes,
+    Buffer.from([encryptionScope.kind]),
     indexBytes,
   ]);
 }
 
 /** salt || AES-256-GCM(HKDF-SHA3-512(secret, salt, info)[0..32], [32..44]). */
-function documented(
+function encryptDocumentedConstruction(
   secret: Uint8Array,
   salt: Uint8Array,
   index: number,
   plaintext: Uint8Array,
 ): Uint8Array {
-  const okm = Buffer.from(
-    hkdfSync("sha3-512", secret, salt, documentedInfo(index), 44),
+  const derivedKeyMaterial = Buffer.from(
+    hkdfSync("sha3-512", secret, salt, encodeDocumentedHkdfInfo(index), 44),
   );
   const cipher = createCipheriv(
     "aes-256-gcm",
-    okm.subarray(0, 32),
-    okm.subarray(32, 44),
+    derivedKeyMaterial.subarray(0, 32),
+    derivedKeyMaterial.subarray(32, 44),
   );
   return new Uint8Array(
     Buffer.concat([
@@ -89,98 +89,207 @@ describe("encryption under the shared secret", () => {
 
   it("matches the documented construction and round-trips", () => {
     for (const index of [0, 1, 256]) {
-      const sealed = encryptUnderSecret(secret, place, index, plaintext);
-      assert.equal(sealed.length, SALT_LENGTH + plaintext.length + TAG_LENGTH);
-      assert.deepEqual(
-        sealed,
-        documented(secret, sealed.subarray(0, SALT_LENGTH), index, plaintext),
+      const ciphertextWithSalt = encryptUnderSharedSecret(
+        secret,
+        encryptionScope,
+        index,
+        plaintext,
+      );
+      assert.equal(
+        ciphertextWithSalt.length,
+        HKDF_SALT_LENGTH + plaintext.length + AES_GCM_TAG_LENGTH,
       );
       assert.deepEqual(
-        decryptUnderSecret(secret, place, index, sealed),
+        ciphertextWithSalt,
+        encryptDocumentedConstruction(
+          secret,
+          ciphertextWithSalt.subarray(0, HKDF_SALT_LENGTH),
+          index,
+          plaintext,
+        ),
+      );
+      assert.deepEqual(
+        decryptUnderSharedSecret(
+          secret,
+          encryptionScope,
+          index,
+          ciphertextWithSalt,
+        ),
         plaintext,
       );
     }
   });
 
   it("draws a fresh salt for every encryption", () => {
-    const first = encryptUnderSecret(secret, place, 0, plaintext);
-    const second = encryptUnderSecret(secret, place, 0, plaintext);
-    assert.notDeepEqual(first, second);
+    const firstCiphertext = encryptUnderSharedSecret(
+      secret,
+      encryptionScope,
+      0,
+      plaintext,
+    );
+    const secondCiphertext = encryptUnderSharedSecret(
+      secret,
+      encryptionScope,
+      0,
+      plaintext,
+    );
+    assert.notDeepEqual(firstCiphertext, secondCiphertext);
   });
 
   it("fails to open in another place, index or secret", () => {
-    const sealed = encryptUnderSecret(secret, place, 1, plaintext);
-    assert.throws(() => decryptUnderSecret(secret, place, 2, sealed));
-    assert.throws(() =>
-      decryptUnderSecret(secret, { ...place, epoch: 4n }, 1, sealed),
+    const ciphertextWithSalt = encryptUnderSharedSecret(
+      secret,
+      encryptionScope,
+      1,
+      plaintext,
     );
     assert.throws(() =>
-      decryptUnderSecret(
+      decryptUnderSharedSecret(secret, encryptionScope, 2, ciphertextWithSalt),
+    );
+    assert.throws(() =>
+      decryptUnderSharedSecret(
         secret,
-        { ...place, kind: SecretKind.Nullifier },
+        { ...encryptionScope, epoch: 4n },
         1,
-        sealed,
+        ciphertextWithSalt,
       ),
     );
     assert.throws(() =>
-      decryptUnderSecret(secret, { ...place, accountId: SIGNER }, 1, sealed),
+      decryptUnderSharedSecret(
+        secret,
+        { ...encryptionScope, kind: SecretKind.Nullifier },
+        1,
+        ciphertextWithSalt,
+      ),
     );
     assert.throws(() =>
-      decryptUnderSecret(Uint8Array.from(randomBytes(32)), place, 1, sealed),
+      decryptUnderSharedSecret(
+        secret,
+        { ...encryptionScope, accountId: SIGNER_ADDRESS },
+        1,
+        ciphertextWithSalt,
+      ),
+    );
+    assert.throws(() =>
+      decryptUnderSharedSecret(
+        Uint8Array.from(randomBytes(32)),
+        encryptionScope,
+        1,
+        ciphertextWithSalt,
+      ),
     );
   });
 
   it("fails to open a modified ciphertext, salt or tag", () => {
-    const sealed = encryptUnderSecret(secret, place, 0, plaintext);
-    for (const offset of [0, SALT_LENGTH, sealed.length - 1]) {
-      const modified = Uint8Array.from(sealed);
-      modified.set([(modified.at(offset) ?? 0) ^ 1], offset);
-      assert.throws(() => decryptUnderSecret(secret, place, 0, modified));
+    const ciphertextWithSalt = encryptUnderSharedSecret(
+      secret,
+      encryptionScope,
+      0,
+      plaintext,
+    );
+    for (const offset of [0, HKDF_SALT_LENGTH, ciphertextWithSalt.length - 1]) {
+      const tamperedCiphertext = Uint8Array.from(ciphertextWithSalt);
+      tamperedCiphertext.set(
+        [(tamperedCiphertext.at(offset) ?? 0) ^ 1],
+        offset,
+      );
+      assert.throws(() =>
+        decryptUnderSharedSecret(
+          secret,
+          encryptionScope,
+          0,
+          tamperedCiphertext,
+        ),
+      );
     }
     assert.throws(() =>
-      decryptUnderSecret(secret, place, 0, sealed.subarray(0, 20)),
+      decryptUnderSharedSecret(
+        secret,
+        encryptionScope,
+        0,
+        ciphertextWithSalt.subarray(0, 20),
+      ),
     );
   });
 });
 
 describe("encryption to a signer", () => {
-  const signerKey = keypair();
+  const signerKemKeypair = generateKemKeypair();
   const plaintext = Uint8Array.from(randomBytes(32));
-  const context = entryContext(place, SIGNER);
+  const context = encodeEntryContext(encryptionScope, SIGNER_ADDRESS);
 
   it("round-trips", () => {
-    const entry = encryptToSigner(signerKey.publicKey(), context, plaintext);
+    const entry = encryptToSigner(
+      signerKemKeypair.publicKey(),
+      context,
+      plaintext,
+    );
     assert.equal(entry.kemCiphertext.length, 1568);
-    assert.equal(entry.ciphertext.length, plaintext.length + TAG_LENGTH);
-    assert.deepEqual(decryptFromSigner(signerKey, context, entry), plaintext);
+    assert.equal(
+      entry.ciphertext.length,
+      plaintext.length + AES_GCM_TAG_LENGTH,
+    );
+    assert.deepEqual(
+      decryptFromSigner(signerKemKeypair, context, entry),
+      plaintext,
+    );
   });
 
   it("uses a fresh encapsulation for every encryption", () => {
-    const first = encryptToSigner(signerKey.publicKey(), context, plaintext);
-    const second = encryptToSigner(signerKey.publicKey(), context, plaintext);
-    assert.notDeepEqual(first.kemCiphertext, second.kemCiphertext);
-    assert.notDeepEqual(first.ciphertext, second.ciphertext);
+    const firstEntry = encryptToSigner(
+      signerKemKeypair.publicKey(),
+      context,
+      plaintext,
+    );
+    const secondEntry = encryptToSigner(
+      signerKemKeypair.publicKey(),
+      context,
+      plaintext,
+    );
+    assert.notDeepEqual(firstEntry.kemCiphertext, secondEntry.kemCiphertext);
+    assert.notDeepEqual(firstEntry.ciphertext, secondEntry.ciphertext);
   });
 
   it("binds the account, epoch, signer and kind", () => {
-    const entry = encryptToSigner(signerKey.publicKey(), context, plaintext);
-    for (const other of [
-      entryContext(place, ACCOUNT),
-      entryContext({ ...place, epoch: 4n }, SIGNER),
-      entryContext({ ...place, accountId: SIGNER }, SIGNER),
-      entryContext({ ...place, kind: SecretKind.ViewRoot }, SIGNER),
+    const entry = encryptToSigner(
+      signerKemKeypair.publicKey(),
+      context,
+      plaintext,
+    );
+    for (const otherContext of [
+      encodeEntryContext(encryptionScope, ACCOUNT_ID),
+      encodeEntryContext({ ...encryptionScope, epoch: 4n }, SIGNER_ADDRESS),
+      encodeEntryContext(
+        { ...encryptionScope, accountId: SIGNER_ADDRESS },
+        SIGNER_ADDRESS,
+      ),
+      encodeEntryContext(
+        { ...encryptionScope, kind: SecretKind.ViewRoot },
+        SIGNER_ADDRESS,
+      ),
     ]) {
-      assert.throws(() => decryptFromSigner(signerKey, other, entry));
+      assert.throws(() =>
+        decryptFromSigner(signerKemKeypair, otherContext, entry),
+      );
     }
   });
 
   it("fails to open for another keypair or a modified ciphertext", () => {
-    const entry = encryptToSigner(signerKey.publicKey(), context, plaintext);
-    assert.throws(() => decryptFromSigner(keypair(), context, entry));
-    const modified = Uint8Array.from(entry.ciphertext);
-    modified.set([(modified.at(0) ?? 0) ^ 1], 0);
+    const entry = encryptToSigner(
+      signerKemKeypair.publicKey(),
+      context,
+      plaintext,
+    );
     assert.throws(() =>
-      decryptFromSigner(signerKey, context, { ...entry, ciphertext: modified }),
+      decryptFromSigner(generateKemKeypair(), context, entry),
+    );
+    const tamperedCiphertext = Uint8Array.from(entry.ciphertext);
+    tamperedCiphertext.set([(tamperedCiphertext.at(0) ?? 0) ^ 1], 0);
+    assert.throws(() =>
+      decryptFromSigner(signerKemKeypair, context, {
+        ...entry,
+        ciphertext: tamperedCiphertext,
+      }),
     );
   });
 });

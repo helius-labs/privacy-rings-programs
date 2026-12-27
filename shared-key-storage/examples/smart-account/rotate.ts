@@ -85,7 +85,7 @@ for (const approver of approvers) {
     approvers: approvers.map((each) => each.signer.address),
     rentPayer: alice.signer.address,
     keep,
-    add: [{ key: added.key, permissions: added.permissions }],
+    add: [{ key: added.signer, permissions: added.permissions }],
     threshold: current.threshold,
     proposed: rotation.instructions,
   });

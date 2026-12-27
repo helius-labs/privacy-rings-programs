@@ -9,7 +9,7 @@ import type { Address, TransactionSigner } from "@solana/kit";
 import type { SprClient } from "@heliuslabs/spr/client";
 
 import {
-  checkEntryOpens,
+  checkMemberEntryOpens,
   checkProposedKeyRecord as checkProposedVaultRecord,
   compareAddresses,
   fetchCurrentKeyRecord as fetchCurrentVaultRecord,
@@ -28,7 +28,9 @@ import {
 import { accountData } from "../account.js";
 
 /** A signer to add: its Squads permissions and its viewing public key. */
-export interface NewSigner extends SmartAccountSigner, KeyRecipient {}
+export interface NewSigner extends KeyRecipient {
+  readonly permissions: number;
+}
 
 export async function fetchSettings(
   client: SprClient,
@@ -66,9 +68,11 @@ export async function checkProposedKeyRecord(
   }>,
 ): Promise<KeyRecordPublication | undefined> {
   return checkProposedVaultRecord({
-    ...input,
+    client: input.client,
     accountId: input.settings,
     vault: await smartAccountAddress(input.settings),
+    record: input.record,
+    uploadAddress: input.upload,
   });
 }
 
@@ -95,7 +99,7 @@ export async function checkOwnEntry(
   }>,
 ): Promise<void> {
   await checkProposedKeyRecord(input);
-  checkEntryOpens(input.record, input.member);
+  checkMemberEntryOpens(input.record, input.member);
 }
 
 /** `signers` as Squads stores them: key and permissions, sorted by key. */

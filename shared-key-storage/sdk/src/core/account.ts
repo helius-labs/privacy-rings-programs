@@ -11,7 +11,7 @@ import type { Address } from "@solana/kit";
 import type { SprClient } from "@heliuslabs/spr/client";
 
 import { isCurrentKeyRecord } from "../keyRecord.js";
-import { fetchRegisteredViewingKey } from "../registry.js";
+import { fetchRegisteredViewingPublicKey } from "../registry.js";
 import {
   fetchPublishedKeyRecord,
   type KeyRecordPublication,
@@ -20,9 +20,9 @@ import {
 /** What the user registry and the storage pointer say about the vault's keys. */
 export interface VaultRegistry {
   /** The registered shared viewing public key. */
-  readonly viewingPublicKey: Uint8Array;
+  readonly registeredViewingPublicKey: Uint8Array;
   /** The published key record, if any. */
-  readonly current: KeyRecordPublication | undefined;
+  readonly publishedKeyRecord: KeyRecordPublication | undefined;
 }
 
 /** The registered viewing key and current published record, if registered. */
@@ -30,11 +30,14 @@ export async function fetchVaultRegistry(
   client: SprClient,
   vault: Address,
 ): Promise<VaultRegistry | undefined> {
-  const viewingPublicKey = await fetchRegisteredViewingKey(client, vault);
-  if (viewingPublicKey === undefined) return undefined;
+  const registeredViewingPublicKey = await fetchRegisteredViewingPublicKey(
+    client,
+    vault,
+  );
+  if (registeredViewingPublicKey === undefined) return undefined;
   return {
-    viewingPublicKey,
-    current: await fetchPublishedKeyRecord(client, vault),
+    registeredViewingPublicKey,
+    publishedKeyRecord: await fetchPublishedKeyRecord(client, vault),
   };
 }
 
@@ -44,27 +47,27 @@ export async function fetchVaultRegistry(
  * registered viewing key; a wallet transaction that changed the signers
  * outside the rotate flow breaks the last two.
  */
-export function currentKeyRecord(
+export function requireCurrentKeyRecord(
   registry: VaultRegistry,
   accountId: Address,
   signers: readonly Address[],
 ): KeyRecordPublication {
-  const { current } = registry;
-  if (current === undefined) {
+  const { publishedKeyRecord } = registry;
+  if (publishedKeyRecord === undefined) {
     throw new Error(`the vault of ${accountId} has no key record`);
   }
   if (
-    !isCurrentKeyRecord(current.record, {
+    !isCurrentKeyRecord(publishedKeyRecord.record, {
       accountId,
       signers,
-      registeredViewingPublicKey: registry.viewingPublicKey,
+      registeredViewingPublicKey: registry.registeredViewingPublicKey,
     })
   ) {
     throw new Error(
       `the key record of ${accountId} does not match its signers and registered key`,
     );
   }
-  return current;
+  return publishedKeyRecord;
 }
 
 /**
@@ -77,9 +80,9 @@ export async function fetchCurrentKeyRecord(
   vault: Address,
   signers: readonly Address[],
 ): Promise<KeyRecordPublication> {
-  const registry = await fetchVaultRegistry(client, vault);
-  if (registry === undefined) {
+  const vaultRegistry = await fetchVaultRegistry(client, vault);
+  if (vaultRegistry === undefined) {
     throw new Error(`the vault of ${accountId} is not registered`);
   }
-  return currentKeyRecord(registry, accountId, signers);
+  return requireCurrentKeyRecord(vaultRegistry, accountId, signers);
 }

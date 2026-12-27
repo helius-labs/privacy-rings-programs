@@ -29,8 +29,8 @@ import {
   generateNullifierKey,
   type KeyRecord,
   type Member,
-  memberFromKeypair,
-  memberRecipient,
+  memberFromShieldedKeypair,
+  memberToKeyRecipient,
   publishRecordInstructions,
   SYSTEM_PROGRAM_ADDRESS,
   updateKeysInstruction,
@@ -52,9 +52,9 @@ import {
   rotateSmartAccountInstructions,
 } from "../../helpers/smart-account/rotate.js";
 import {
-  accountClient,
-  publish,
-  upload,
+  createFakeSprClient,
+  seedPublishedRecord,
+  seedUploadedRecord,
   type FakeAccounts,
 } from "../../../sdk/test/storageAccounts.js";
 
@@ -65,7 +65,7 @@ async function newAddress(): Promise<Address> {
 }
 
 function newMember(): Member {
-  return memberFromKeypair(ShieldedKeypair.generate());
+  return memberFromShieldedKeypair(ShieldedKeypair.generate());
 }
 
 function signerWithAllPermissions(member: Member): SmartAccountSigner {
@@ -111,7 +111,7 @@ function keyRecordFor(
     epoch: BigInt(previousViewingKeys.length),
     secrets,
     previousViewingKeys,
-    recipients: members.map(memberRecipient),
+    recipients: members.map(memberToKeyRecipient),
   });
   return { record, secrets };
 }
@@ -132,9 +132,9 @@ async function rotationScenario() {
   });
   const first = keyRecordFor(settings, [alice, bob], []);
   const predecessor = await newAddress();
-  await publish(accounts, {
+  await seedPublishedRecord(accounts, {
     owner: vault,
-    record: predecessor,
+    recordAddress: predecessor,
     bytes: encodeKeyRecord(first.record),
   });
   const anotherRecord = (): KeyRecord =>
@@ -144,9 +144,9 @@ async function rotationScenario() {
     }).record;
   const record = anotherRecord();
   const uploaded = await newAddress();
-  upload(accounts, {
+  seedUploadedRecord(accounts, {
     owner: vault,
-    record: uploaded,
+    recordAddress: uploaded,
     bytes: encodeKeyRecord(record),
   });
   const approvers = [alice.signer.address, bob.signer.address];
@@ -173,7 +173,7 @@ async function rotationScenario() {
     changed: Partial<Parameters<typeof checkRotation>[0]> = {},
   ) =>
     checkRotation({
-      client: accountClient(accounts),
+      client: createFakeSprClient(accounts),
       settings,
       record,
       upload: uploaded,
@@ -232,9 +232,9 @@ describe("approver checks", () => {
       ),
       ...(await publishRecordInstructions({
         owner: vault,
-        upload: uploaded,
-        predecessor,
-        bytes: encodeKeyRecord(record),
+        uploadAddress: uploaded,
+        predecessorAddress: predecessor,
+        recordBytes: encodeKeyRecord(record),
       })),
     ];
     const close = inner.at(-1);
@@ -365,12 +365,12 @@ describe("approver checks", () => {
     });
     const { record } = keyRecordFor(settings, [alice, bob], []);
     const uploaded = await newAddress();
-    upload(accounts, {
+    seedUploadedRecord(accounts, {
       owner: vault,
-      record: uploaded,
+      recordAddress: uploaded,
       bytes: encodeKeyRecord(record),
     });
-    const client = accountClient(accounts);
+    const client = createFakeSprClient(accounts);
     const approvers = [alice.signer.address, bob.signer.address];
     const register = (published: Address) =>
       registerSmartAccountVaultInstruction({

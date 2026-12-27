@@ -22,52 +22,55 @@ import {
   recoverOldViewingKeys,
   type KeyRecord,
 } from "../src/keyRecord.js";
-import { currentKeyRecord, type VaultRegistry } from "../src/core/account.js";
+import {
+  requireCurrentKeyRecord,
+  type VaultRegistry,
+} from "../src/core/account.js";
 import { checkProposedKeyRecord } from "../src/core/approve.js";
 import {
-  memberFromKeypair,
-  memberKemKeypair,
-  memberRecipient,
+  deriveMemberKemKeypair,
+  memberFromShieldedKeypair,
+  memberToKeyRecipient,
 } from "../src/core/member.js";
-import { checkEntryOpens } from "../src/core/recover.js";
+import { checkMemberEntryOpens } from "../src/core/recover.js";
 import {
-  accountClient,
-  publish,
-  upload,
+  createFakeSprClient,
+  seedPublishedRecord,
+  seedUploadedRecord,
   type FakeAccounts,
 } from "./storageAccounts.js";
 
-interface Member {
+interface TestMember {
   readonly address: Address;
   readonly keypair: ShieldedKeypair;
 }
 
-function member(): Member {
+function createTestMember(): TestMember {
   const keypair = ShieldedKeypair.generate();
   return { address: keypair.shieldedAddress().solanaAddress(), keypair };
 }
 
 /** The ML-KEM key `member` opens its entry with; it lives as long as the test. */
-function kemOf(member: Member): MlKemKeypair {
-  return memberKemKeypair(memberFromKeypair(member.keypair));
+function kemKeypairOf(member: TestMember): MlKemKeypair {
+  return deriveMemberKemKeypair(memberFromShieldedKeypair(member.keypair));
 }
 
-function recipientsOf(members: readonly Member[]) {
+function keyRecipientsOf(members: readonly TestMember[]) {
   return members.map(({ keypair }) =>
-    memberRecipient(memberFromKeypair(keypair)),
+    memberToKeyRecipient(memberFromShieldedKeypair(keypair)),
   );
 }
 
-async function newAddress(): Promise<Address> {
+async function generateAddress(): Promise<Address> {
   return (await generateKeyPairSigner()).address;
 }
 
-const vaults = new Map<Address, Address>();
+const vaultsByAccountId = new Map<Address, Address>();
 
 /** The vault of the wallet account `accountId`: one generated address each. */
-async function vaultAddress(accountId: Address): Promise<Address> {
-  const vault = vaults.get(accountId) ?? (await newAddress());
-  vaults.set(accountId, vault);
+async function getOrCreateVaultAddress(accountId: Address): Promise<Address> {
+  const vault = vaultsByAccountId.get(accountId) ?? (await generateAddress());
+  vaultsByAccountId.set(accountId, vault);
   return vault;
 }
 
@@ -76,38 +79,42 @@ async function vaultAddress(accountId: Address): Promise<Address> {
  * `accountId`, against a chain whose storage pointer names `published` for
  * that vault, or no pointer at all: the proposed record, then its own entry.
  */
-async function approve(
+async function approveProposedKeyRecord(
   record: KeyRecord,
-  approver: Member,
+  approver: TestMember,
   published?: KeyRecord,
   accountId: Address = record.accountId,
 ): Promise<void> {
   const accounts: FakeAccounts = new Map();
   if (published !== undefined) {
-    const vault = await vaultAddress(published.accountId);
-    await publish(accounts, {
+    const vault = await getOrCreateVaultAddress(published.accountId);
+    await seedPublishedRecord(accounts, {
       owner: vault,
-      record: await newAddress(),
+      recordAddress: await generateAddress(),
       bytes: encodeKeyRecord(published),
     });
   }
-  const uploaded = await newAddress();
-  upload(accounts, {
-    owner: await vaultAddress(accountId),
-    record: uploaded,
+  const uploadAddress = await generateAddress();
+  seedUploadedRecord(accounts, {
+    owner: await getOrCreateVaultAddress(accountId),
+    recordAddress: uploadAddress,
     bytes: encodeKeyRecord(record),
   });
   await checkProposedKeyRecord({
-    client: accountClient(accounts),
+    client: createFakeSprClient(accounts),
     accountId: accountId,
-    vault: await vaultAddress(accountId),
+    vault: await getOrCreateVaultAddress(accountId),
     record,
-    upload: uploaded,
+    uploadAddress,
   });
-  checkEntryOpens(record, memberFromKeypair(approver.keypair));
+  checkMemberEntryOpens(record, memberFromShieldedKeypair(approver.keypair));
 }
 
-function recordFor(accountId: Address, members: readonly Member[], epoch = 0n) {
+function createKeyRecordFixture(
+  accountId: Address,
+  members: readonly TestMember[],
+  epoch = 0n,
+) {
   const viewingKey = ViewingKey.generate();
   const nullifierKey = generateNullifierKey();
   const previousViewingKeys = Array.from({ length: Number(epoch) }, () =>
@@ -118,14 +125,14 @@ function recordFor(accountId: Address, members: readonly Member[], epoch = 0n) {
     epoch,
     secrets: { viewingKey, nullifierKey },
     previousViewingKeys,
-    recipients: recipientsOf(members),
+    recipients: keyRecipientsOf(members),
   });
   return { record, viewingKey, nullifierKey, previousViewingKeys };
 }
 
-function rotateRecord(
-  previous: ReturnType<typeof recordFor>,
-  members: readonly Member[],
+function rotateKeyRecordFixture(
+  previous: ReturnType<typeof createKeyRecordFixture>,
+  members: readonly TestMember[],
 ) {
   const viewingKey = ViewingKey.generate();
   const previousViewingKeys = [
@@ -137,7 +144,7 @@ function rotateRecord(
     epoch: previous.record.epoch + 1n,
     secrets: { viewingKey, nullifierKey: previous.nullifierKey },
     previousViewingKeys,
-    recipients: recipientsOf(members),
+    recipients: keyRecipientsOf(members),
   });
   return {
     record,
@@ -153,16 +160,20 @@ describe("key record", () => {
   });
 
   it("every signer recovers both shared secrets", async () => {
-    const members = [member(), member(), member()];
-    const { record, viewingKey, nullifierKey } = recordFor(
-      await newAddress(),
+    const members = [
+      createTestMember(),
+      createTestMember(),
+      createTestMember(),
+    ];
+    const { record, viewingKey, nullifierKey } = createKeyRecordFixture(
+      await generateAddress(),
       members,
     );
     for (const { address, keypair } of members) {
       const secrets = recoverSharedSecrets(
         record,
         address,
-        kemOf({ address, keypair }),
+        kemKeypairOf({ address, keypair }),
       );
       assert.deepEqual(
         secrets.viewingKey.secretBytes(),
@@ -176,8 +187,12 @@ describe("key record", () => {
   });
 
   it("round-trips the signer entries and complete historical key vector", async () => {
-    const members = [member(), member()];
-    const { record } = recordFor(await newAddress(), members, 7n);
+    const members = [createTestMember(), createTestMember()];
+    const { record } = createKeyRecordFixture(
+      await generateAddress(),
+      members,
+      7n,
+    );
     const encoded = encodeKeyRecord(record);
     // 176 fixed, 3217 per signer (X25519 viewing secret) and 97 per old key.
     assert.equal(encoded.length, 176 + 3217 * 2 + 97 * 7);
@@ -185,37 +200,51 @@ describe("key record", () => {
   });
 
   it("sorts entries by signer", async () => {
-    const members = [member(), member(), member(), member()];
-    const { record } = recordFor(await newAddress(), members);
+    const members = [
+      createTestMember(),
+      createTestMember(),
+      createTestMember(),
+      createTestMember(),
+    ];
+    const { record } = createKeyRecordFixture(await generateAddress(), members);
     const signers = record.entries.map((entry) => entry.signer);
     assert.deepEqual(signers, [...signers].sort(compareAddresses));
   });
 
   it("a signer detects a garbage ciphertext in its entry", async () => {
-    const members = [member(), member()];
-    const { record } = recordFor(await newAddress(), members);
-    const target = members[0]!;
+    const members = [createTestMember(), createTestMember()];
+    const { record } = createKeyRecordFixture(await generateAddress(), members);
+    const tamperedMember = members[0]!;
     const tampered: KeyRecord = {
       ...record,
       entries: record.entries.map((entry) =>
-        entry.signer === target.address
+        entry.signer === tamperedMember.address
           ? { ...entry, ciphertext: entry.ciphertext.map((byte) => byte ^ 1) }
           : entry,
       ),
     } as KeyRecord;
     assert.throws(
-      () => recoverSharedSecrets(tampered, target.address, kemOf(target)),
+      () =>
+        recoverSharedSecrets(
+          tampered,
+          tamperedMember.address,
+          kemKeypairOf(tamperedMember),
+        ),
       /does not authenticate/,
     );
-    const other = members[1]!;
+    const otherMember = members[1]!;
     assert.doesNotThrow(() =>
-      recoverSharedSecrets(tampered, other.address, kemOf(other)),
+      recoverSharedSecrets(
+        tampered,
+        otherMember.address,
+        kemKeypairOf(otherMember),
+      ),
     );
   });
 
   it("every signer detects a garbage nullifier ciphertext", async () => {
-    const members = [member(), member()];
-    const { record } = recordFor(await newAddress(), members);
+    const members = [createTestMember(), createTestMember()];
+    const { record } = createKeyRecordFixture(await generateAddress(), members);
     const tampered = {
       ...record,
       nullifierCiphertext: record.nullifierCiphertext.map((byte) => byte ^ 1),
@@ -223,39 +252,49 @@ describe("key record", () => {
     for (const { address, keypair } of members) {
       assert.throws(
         () =>
-          recoverSharedSecrets(tampered, address, kemOf({ address, keypair })),
+          recoverSharedSecrets(
+            tampered,
+            address,
+            kemKeypairOf({ address, keypair }),
+          ),
         /does not authenticate/,
       );
     }
   });
 
   it("a non-signer has no entry", async () => {
-    const { record } = recordFor(await newAddress(), [member()]);
-    const outsider = member();
+    const { record } = createKeyRecordFixture(await generateAddress(), [
+      createTestMember(),
+    ]);
+    const outsider = createTestMember();
     assert.throws(
-      () => recoverSharedSecrets(record, outsider.address, kemOf(outsider)),
+      () =>
+        recoverSharedSecrets(record, outsider.address, kemKeypairOf(outsider)),
       /has no entry/,
     );
   });
 
   it("new signers recover every earlier key from the latest record alone", async () => {
-    const alice = member();
-    const bob = member();
-    const carol = member();
-    const first = recordFor(await newAddress(), [alice]);
-    const second = rotateRecord(first, [alice, bob]);
-    const third = rotateRecord(second, [alice, carol]);
+    const alice = createTestMember();
+    const bob = createTestMember();
+    const carol = createTestMember();
+    const first = createKeyRecordFixture(await generateAddress(), [alice]);
+    const second = rotateKeyRecordFixture(first, [alice, bob]);
+    const third = rotateKeyRecordFixture(second, [alice, carol]);
     checkKeyHistory(second.record, first.record);
-    await approve(third.record, carol, second.record);
+    await approveProposedKeyRecord(third.record, carol, second.record);
     const secrets = recoverSharedSecrets(
       third.record,
       carol.address,
-      kemOf(carol),
+      kemKeypairOf(carol),
     );
-    const old = recoverOldViewingKeys(third.record, secrets.viewingKey);
+    const recoveredOldViewingKeys = recoverOldViewingKeys(
+      third.record,
+      secrets.viewingKey,
+    );
     try {
       assert.deepEqual(
-        old.map((key) => key.secretBytes()),
+        recoveredOldViewingKeys.map((key) => key.secretBytes()),
         [first.viewingKey.secretBytes(), second.viewingKey.secretBytes()],
       );
       assert.deepEqual(
@@ -263,7 +302,8 @@ describe("key record", () => {
         third.record,
       );
       assert.throws(
-        () => recoverSharedSecrets(third.record, bob.address, kemOf(bob)),
+        () =>
+          recoverSharedSecrets(third.record, bob.address, kemKeypairOf(bob)),
         /no entry/,
       );
       assert.throws(
@@ -271,14 +311,18 @@ describe("key record", () => {
         /current shared viewing key/,
       );
     } finally {
-      old.forEach((key) => key.destroy());
+      recoveredOldViewingKeys.forEach((key) => key.destroy());
       secrets.viewingKey.destroy();
       secrets.nullifierKey.destroy();
     }
   });
 
   it("binds each historical secret to its position and a fresh salt", async () => {
-    const fixture = recordFor(await newAddress(), [member()], 2n);
+    const fixture = createKeyRecordFixture(
+      await generateAddress(),
+      [createTestMember()],
+      2n,
+    );
     const [first, second] = fixture.record.oldViewingKeys;
     assert.notDeepEqual(
       first?.ciphertext.subarray(0, 16),
@@ -298,9 +342,9 @@ describe("key record", () => {
   });
 
   it("approvers reject corrupted historical ciphertexts", async () => {
-    const alice = member();
-    const first = recordFor(await newAddress(), [alice]);
-    const second = rotateRecord(first, [alice]);
+    const alice = createTestMember();
+    const first = createKeyRecordFixture(await generateAddress(), [alice]);
+    const second = rotateKeyRecordFixture(first, [alice]);
     const tampered: KeyRecord = {
       ...second.record,
       oldViewingKeys: second.record.oldViewingKeys.map((entry) => ({
@@ -311,18 +355,18 @@ describe("key record", () => {
       })),
     };
     await assert.rejects(
-      approve(tampered, alice, first.record),
+      approveProposedKeyRecord(tampered, alice, first.record),
       /does not authenticate/,
     );
   });
 
   it("approvers reject omitted or substituted old keys and require the previous record", async () => {
-    const alice = member();
-    const first = recordFor(await newAddress(), [alice]);
-    const second = rotateRecord(first, [alice]);
-    const third = rotateRecord(second, [alice]);
+    const alice = createTestMember();
+    const first = createKeyRecordFixture(await generateAddress(), [alice]);
+    const second = rotateKeyRecordFixture(first, [alice]);
+    const third = rotateKeyRecordFixture(second, [alice]);
     await assert.rejects(
-      approve(second.record, alice),
+      approveProposedKeyRecord(second.record, alice),
       /needs the previous key record/,
     );
     assert.throws(
@@ -355,42 +399,49 @@ describe("key record", () => {
         nullifierKey: first.nullifierKey,
       },
       previousViewingKeys: [ViewingKey.generate()],
-      recipients: recipientsOf([alice]),
+      recipients: keyRecipientsOf([alice]),
     });
     await assert.rejects(
-      approve(substituted, alice, first.record),
+      approveProposedKeyRecord(substituted, alice, first.record),
       /complete previous history/,
     );
   });
 
   it("approvers check against the record on chain, not one the rotator supplies", async () => {
-    const alice = member();
-    const first = recordFor(await newAddress(), [alice]);
-    const second = rotateRecord(first, [alice]);
-    const third = rotateRecord(second, [alice]);
+    const alice = createTestMember();
+    const first = createKeyRecordFixture(await generateAddress(), [alice]);
+    const second = rotateKeyRecordFixture(first, [alice]);
+    const third = rotateKeyRecordFixture(second, [alice]);
     // `third` extends `second`, but the vault's pointer still names `first`.
-    await approve(third.record, alice, second.record);
+    await approveProposedKeyRecord(third.record, alice, second.record);
     await assert.rejects(
-      approve(third.record, alice, first.record),
+      approveProposedKeyRecord(third.record, alice, first.record),
       /does not extend the previous record/,
     );
     await assert.rejects(
-      approve(first.record, alice, undefined, await newAddress()),
+      approveProposedKeyRecord(
+        first.record,
+        alice,
+        undefined,
+        await generateAddress(),
+      ),
       /key record belongs to/,
     );
   });
 
   it("a record must extend the previous record's account, epoch and nullifier key", async () => {
-    const alice = member();
-    const first = recordFor(await newAddress(), [alice]);
-    const second = rotateRecord(first, [alice]);
-    const third = rotateRecord(second, [alice]);
-    const other = recordFor(await newAddress(), [alice]);
+    const alice = createTestMember();
+    const first = createKeyRecordFixture(await generateAddress(), [alice]);
+    const second = rotateKeyRecordFixture(first, [alice]);
+    const third = rotateKeyRecordFixture(second, [alice]);
+    const otherFixture = createKeyRecordFixture(await generateAddress(), [
+      alice,
+    ]);
     const cases: [string, KeyRecord, KeyRecord][] = [
       [
         "another Settings account",
         second.record,
-        { ...first.record, accountId: other.record.accountId },
+        { ...first.record, accountId: otherFixture.record.accountId },
       ],
       ["a skipped epoch", third.record, first.record],
       [
@@ -398,7 +449,7 @@ describe("key record", () => {
         second.record,
         {
           ...first.record,
-          nullifierPublicKey: other.record.nullifierPublicKey,
+          nullifierPublicKey: otherFixture.record.nullifierPublicKey,
         },
       ],
     ];
@@ -412,7 +463,11 @@ describe("key record", () => {
   });
 
   it("the codec rejects missing, truncated and mismatched historical key vectors", async () => {
-    const fixture = recordFor(await newAddress(), [member()], 1n);
+    const fixture = createKeyRecordFixture(
+      await generateAddress(),
+      [createTestMember()],
+      1n,
+    );
     const encoded = encodeKeyRecord(fixture.record);
     assert.throws(() => decodeKeyRecord(encoded.slice(0, -1)), /truncated/);
     assert.throws(() => decodeKeyRecord(encoded.slice(0, -69)), /truncated/);
@@ -423,8 +478,8 @@ describe("key record", () => {
   });
 
   it("the builder rejects duplicate historical keys", async () => {
-    const alice = member();
-    const fixture = recordFor(await newAddress(), [alice]);
+    const alice = createTestMember();
+    const fixture = createKeyRecordFixture(await generateAddress(), [alice]);
     const build = (previousViewingKeys: ViewingKey[], epoch: bigint) =>
       buildKeyRecord({
         accountId: fixture.record.accountId,
@@ -434,41 +489,58 @@ describe("key record", () => {
           nullifierKey: fixture.nullifierKey,
         },
         previousViewingKeys,
-        recipients: recipientsOf([alice]),
+        recipients: keyRecipientsOf([alice]),
       });
     assert.throws(() => build([fixture.viewingKey], 1n), /duplicate key/);
-    const old = ViewingKey.generate();
-    assert.throws(() => build([old, old], 2n), /duplicate key/);
+    const duplicateViewingKey = ViewingKey.generate();
+    assert.throws(
+      () => build([duplicateViewingKey, duplicateViewingKey], 2n),
+      /duplicate key/,
+    );
     assert.throws(() => build([], 1n), /every previous epoch/);
   });
 
   it("the current record must match the signers and the registered key", async () => {
-    const accountId = await newAddress();
-    const [a, b, c] = [member(), member(), member()];
-    const first = recordFor(accountId, [a, b], 0n).record;
-    const second = recordFor(accountId, [a, c], 1n).record;
-    const signers = [a, c].map(({ address }) => address);
-    const current = {
-      address: await newAddress(),
+    const accountId = await generateAddress();
+    const [alice, bob, carol] = [
+      createTestMember(),
+      createTestMember(),
+      createTestMember(),
+    ];
+    const first = createKeyRecordFixture(accountId, [alice, bob], 0n).record;
+    const second = createKeyRecordFixture(accountId, [alice, carol], 1n).record;
+    const signers = [alice, carol].map(({ address }) => address);
+    const publishedKeyRecord = {
+      address: await generateAddress(),
       record: second,
     };
     const registry: VaultRegistry = {
-      viewingPublicKey: second.sharedViewingPublicKey,
-      current,
+      registeredViewingPublicKey: second.sharedViewingPublicKey,
+      publishedKeyRecord,
     };
-    assert.deepEqual(currentKeyRecord(registry, accountId, signers), current);
+    assert.deepEqual(
+      requireCurrentKeyRecord(registry, accountId, signers),
+      publishedKeyRecord,
+    );
 
     const mismatches: [string, () => unknown, RegExp][] = [
       [
         "a signer set the record does not name",
-        () => currentKeyRecord(registry, accountId, [a.address, b.address]),
+        () =>
+          requireCurrentKeyRecord(registry, accountId, [
+            alice.address,
+            bob.address,
+          ]),
         /does not match/,
       ],
       [
         "a registered key other than the record's",
         () =>
-          currentKeyRecord(
-            { ...registry, viewingPublicKey: first.sharedViewingPublicKey },
+          requireCurrentKeyRecord(
+            {
+              ...registry,
+              registeredViewingPublicKey: first.sharedViewingPublicKey,
+            },
             accountId,
             signers,
           ),
@@ -476,14 +548,14 @@ describe("key record", () => {
       ],
       [
         "another Settings account",
-        () => currentKeyRecord(registry, a.address, signers),
+        () => requireCurrentKeyRecord(registry, alice.address, signers),
         /does not match/,
       ],
       [
         "no record",
         () =>
-          currentKeyRecord(
-            { ...registry, current: undefined },
+          requireCurrentKeyRecord(
+            { ...registry, publishedKeyRecord: undefined },
             accountId,
             signers,
           ),
@@ -496,36 +568,40 @@ describe("key record", () => {
   });
 
   it("rejects a kept signer whose KEM key changed", async () => {
-    const alice = member();
-    const bob = member();
-    const first = recordFor(await newAddress(), [alice, bob]);
-    const swapped = rotateRecord(first, [alice, bob]);
-    checkKeyHistory(swapped.record, first.record);
-    const other = first.record.entries.find((e) => e.signer === alice.address);
-    assert.ok(other);
-    const forgedBob = {
-      ...swapped.record,
-      entries: swapped.record.entries.map((entry) =>
+    const alice = createTestMember();
+    const bob = createTestMember();
+    const first = createKeyRecordFixture(await generateAddress(), [alice, bob]);
+    const rotatedFixture = rotateKeyRecordFixture(first, [alice, bob]);
+    checkKeyHistory(rotatedFixture.record, first.record);
+    const aliceEntry = first.record.entries.find(
+      (entry) => entry.signer === alice.address,
+    );
+    assert.ok(aliceEntry);
+    const forgedBobRecord = {
+      ...rotatedFixture.record,
+      entries: rotatedFixture.record.entries.map((entry) =>
         entry.signer === bob.address
-          ? { ...entry, kemPublicKey: other.kemPublicKey }
+          ? { ...entry, kemPublicKey: aliceEntry.kemPublicKey }
           : entry,
       ),
     };
     assert.throws(
-      () => checkKeyHistory(forgedBob, first.record),
+      () => checkKeyHistory(forgedBobRecord, first.record),
       /differs from its previous entry/,
     );
   });
 
   it("the codec rejects an unsupported tag and wrong lengths", async () => {
-    const fixture = recordFor(await newAddress(), [member()]);
+    const fixture = createKeyRecordFixture(await generateAddress(), [
+      createTestMember(),
+    ]);
     const encoded = encodeKeyRecord(fixture.record);
     // The shared viewing key's tag follows the 32-byte account id and u64 epoch.
     const tagOffset = 32 + 8;
-    const badTag = encoded.slice();
-    badTag.set([0xff], tagOffset);
+    const invalidTagBytes = encoded.slice();
+    invalidTagBytes.set([0xff], tagOffset);
     assert.throws(
-      () => decodeKeyRecord(badTag),
+      () => decodeKeyRecord(invalidTagBytes),
       /unsupported viewing key scheme tag/,
     );
     assert.throws(
@@ -549,11 +625,11 @@ describe("key record", () => {
   });
 
   it("the builder rejects a recipient without an ML-KEM-1024 key", async () => {
-    const alice = member();
-    const root = alice.keypair.v2()?.viewRoot();
-    assert.ok(root);
-    const kem768 = root.mlKemKeypair(ViewingScheme.MlKem768);
-    root.destroy();
+    const alice = createTestMember();
+    const viewRoot = alice.keypair.v2()?.viewRoot();
+    assert.ok(viewRoot);
+    const kem768Keypair = viewRoot.mlKemKeypair(ViewingScheme.MlKem768);
+    viewRoot.destroy();
     try {
       assert.throws(
         () =>
@@ -566,19 +642,26 @@ describe("key record", () => {
             },
             previousViewingKeys: [],
             recipients: [
-              { key: alice.address, kemPublicKey: kem768.publicKey() },
+              {
+                signer: alice.address,
+                kemPublicKey: kem768Keypair.publicKey(),
+              },
             ],
           }),
         /not an ML-KEM-1024 key/,
       );
     } finally {
-      kem768.destroy();
+      kem768Keypair.destroy();
     }
   });
 
   it("encodes to the size the design gives", async () => {
-    const members = [member(), member()];
-    const fixture = recordFor(await newAddress(), members, 3n);
+    const members = [createTestMember(), createTestMember()];
+    const fixture = createKeyRecordFixture(
+      await generateAddress(),
+      members,
+      3n,
+    );
     assert.equal(
       encodeKeyRecord(fixture.record).length,
       176 + 3217 * members.length + 97 * 3,

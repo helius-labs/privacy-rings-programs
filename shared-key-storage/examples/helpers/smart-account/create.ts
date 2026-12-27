@@ -58,7 +58,12 @@ export async function createSmartAccount(
     creator: input.creator,
     treasury: config.treasury,
     settings,
-    signers: sortedSigners(input.signers),
+    signers: sortedSigners(
+      input.signers.map(({ signer, permissions }) => ({
+        key: signer,
+        permissions,
+      })),
+    ),
     threshold: input.threshold,
   });
   return { settings, vault, record, instruction };

@@ -55,7 +55,12 @@ await assertMembersRecover({
   recover: (member) =>
     recoverSmartAccountVaultKeys({ client, settings, member }),
 });
-const keys = vaultKeys(client, vault, recovered.secrets, recovered.viewingKeys);
+const keys = vaultKeys(
+  client,
+  vault,
+  recovered.sharedSecrets,
+  recovered.viewingKeys,
+);
 
 // 2. Deposit and sync.
 const before = (
@@ -75,7 +80,7 @@ const spend = await smartAccountSpendInstruction({
   client,
   settings,
   approvers: [alice.signer, bob.signer],
-  secrets: recovered.secrets,
+  secrets: recovered.sharedSecrets,
   viewingKeys: recovered.viewingKeys,
   inputs: funded.balance(SOL_MINT).utxos,
   payments: [

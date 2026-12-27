@@ -64,7 +64,7 @@ const close = await executeTransactionSyncV2Instruction({
   approvers: [alice.signer, bob.signer],
   inner: await removeRecordInstructions({
     owner: vault,
-    current: current.address,
+    currentRecordAddress: current.address,
   }),
 });
 console.log(`closed:   ${await send(rpc, wallet, [close])}`);
