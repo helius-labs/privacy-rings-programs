@@ -88,8 +88,8 @@ export async function registeredMembers(
       await getRegisterInstructionAsync({
         owner: member.signer,
         payer,
-        nullifierPublicKey: member.keypair.nullifierPublicKey(),
-        viewingPublicKey: member.keypair.viewingPublicKey().toBytes(),
+        nullifierPublicKey: member.keypair.v1().nullifierPublicKey(),
+        viewingPublicKey: member.keypair.v1().viewingPublicKey().toBytes(),
       }),
     ]);
   }

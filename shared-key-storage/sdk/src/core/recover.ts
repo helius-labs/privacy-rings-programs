@@ -1,11 +1,11 @@
 /** Recover a member's vault secrets from a key record, for any wallet. */
 import {
   recoverOldViewingKeys,
-  recoverSharedSecrets,
   type KeyRecord,
 } from "../keyRecord.js";
 import {
   destroyVaultSecrets,
+  recoverMemberSecrets,
   type Member,
   type VaultSecrets,
 } from "./member.js";
@@ -21,11 +21,7 @@ export function recoverRecordKeys(
   record: KeyRecord,
   member: Member,
 ): VaultSecrets {
-  const secrets = recoverSharedSecrets(
-    record,
-    member.signer.address,
-    member.keypair,
-  );
+  const secrets = recoverMemberSecrets(record, member);
   const viewingKeys = [secrets.viewingKey.clone()];
   try {
     viewingKeys.push(

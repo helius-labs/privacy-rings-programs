@@ -1,14 +1,13 @@
 /**
  * The SPP user registry: a vault registers its shared viewing and nullifier
- * public keys there, and a rotation replaces the viewing key. Signers'
- * viewing keys are read from it too.
+ * public keys there, and a rotation replaces the viewing key.
  */
 import { AccountRole, type Address, type Instruction } from "@solana/kit";
 import type { SprClient } from "@heliuslabs/spr/client";
 import { getUserRecordAddress } from "@heliuslabs/spr/addresses";
 import { getRegisterInstructionAsync } from "@heliuslabs/spr/instructions";
 import { USER_REGISTRY_PROGRAM_ID } from "@heliuslabs/spr/interface";
-import { X25519PublicKey, type Bytes33 } from "@heliuslabs/spr/keypair";
+import { bytes33, type Bytes33 } from "@heliuslabs/spr/keypair";
 import { fetchUserRecord } from "@heliuslabs/spr/wallet";
 import { ByteWriter } from "./bytes.js";
 import type { KeyRecord } from "./keyRecord.js";
@@ -25,35 +24,6 @@ export async function fetchRegisteredViewingKey(
 }
 
 /**
- * A kept signer's viewing public key, read from its user registry record.
- * Taking it from anywhere the rotator controls would let the rotator choose
- * whom the new shared viewing key is encrypted to.
- */
-export async function registeredViewingKey(
-  client: SprClient,
-  signer: Address,
-): Promise<X25519PublicKey> {
-  const viewingPublicKey = await fetchRegisteredViewingKey(client, signer);
-  if (viewingPublicKey === undefined) {
-    throw new Error(`kept signer ${signer} is not in the user registry`);
-  }
-  return X25519PublicKey.fromBytes(viewingPublicKey);
-}
-
-/** `entries`, each with its key's registered viewing key added. */
-export function withRegisteredViewingKeys<T extends { readonly key: Address }>(
-  client: SprClient,
-  entries: readonly T[],
-): Promise<(T & { readonly viewingPublicKey: X25519PublicKey })[]> {
-  return Promise.all(
-    entries.map(async (entry) => ({
-      ...entry,
-      viewingPublicKey: await registeredViewingKey(client, entry.key),
-    })),
-  );
-}
-
-/**
  * Registry `register` of the vault with the record's public keys. The vault
  * owns and pays for the registry record. It fails on chain once the vault is
  * registered.
@@ -66,7 +36,7 @@ export function registerVaultKeysInstruction(
     owner: vault,
     payer: vault,
     nullifierPublicKey: record.nullifierPublicKey,
-    viewingPublicKey: record.sharedViewingPublicKey,
+    viewingPublicKey: bytes33(record.sharedViewingPublicKey),
   });
 }
 

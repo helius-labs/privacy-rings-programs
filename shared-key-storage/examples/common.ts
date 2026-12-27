@@ -55,6 +55,7 @@ import {
   type RecordUpload,
   type Member,
   memberFromKeypair,
+  memberRecipient,
   prepareKeyRecordUpload,
   SYSTEM_PROGRAM_ADDRESS,
   type VaultSecrets,
@@ -302,7 +303,7 @@ export async function ensureRegistered(
   { client, rpc, wallet }: Session,
   member: Member,
 ): Promise<void> {
-  const viewingPublicKey = member.keypair.viewingPublicKey().toBytes();
+  const viewingPublicKey = member.keypair.v1().viewingPublicKey().toBytes();
   const registered = await fetchRegisteredViewingKey(
     client,
     member.signer.address,
@@ -318,7 +319,7 @@ export async function ensureRegistered(
   const register = await getRegisterInstructionAsync({
     owner: member.signer,
     payer: wallet,
-    nullifierPublicKey: member.keypair.nullifierPublicKey(),
+    nullifierPublicKey: member.keypair.v1().nullifierPublicKey(),
     viewingPublicKey,
   });
   console.log(
@@ -376,10 +377,7 @@ export function membersAmong(
 
 /** `member` as a key record recipient. */
 export function recipient(member: Member): KeyRecipient {
-  return {
-    key: member.signer.address,
-    viewingPublicKey: member.keypair.viewingPublicKey(),
-  };
+  return memberRecipient(member);
 }
 
 /**

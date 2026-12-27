@@ -8,13 +8,21 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 
 import type { SprClient } from "@heliuslabs/spr/client";
-import { ShieldedKeypair, initializePoseidon } from "@heliuslabs/spr/keypair";
+import {
+  ShieldedKeypair,
+  bytes33,
+  initializePoseidon,
+} from "@heliuslabs/spr/keypair";
 
 import {
   createKeyRecordInstructions,
   updateKeyRecordInstructions,
 } from "../../src/core/publish.js";
-import { memberFromKeypair, type Member } from "../../src/core/member.js";
+import {
+  memberFromKeypair,
+  memberRecipient,
+  type Member,
+} from "../../src/core/member.js";
 import { recoverRecordKeys } from "../../src/core/recover.js";
 import { createKeyRecord, rotatedKeyRecord } from "../../src/core/rotate.js";
 import {
@@ -39,13 +47,6 @@ function newMember(): Member {
   return memberFromKeypair(ShieldedKeypair.generate());
 }
 
-function recipient(member: Member) {
-  return {
-    key: member.signer.address,
-    viewingPublicKey: member.keypair.viewingPublicKey(),
-  };
-}
-
 function client(chain: Chain): SprClient {
   return { solanaRpc: chain.rpc } as unknown as SprClient;
 }
@@ -63,7 +64,7 @@ describe("key record publication", () => {
     // Create: record 0 for Alice and Bob.
     const first = createKeyRecord({
       accountId: vault.address,
-      recipients: [recipient(alice), recipient(bob)],
+      recipients: [memberRecipient(alice), memberRecipient(bob)],
     });
     assert.equal(first.epoch, 0n);
     const firstUpload = await prepareKeyRecordUpload({
@@ -95,7 +96,7 @@ describe("key record publication", () => {
       accountId: vault.address,
       record: first,
       rotator: alice,
-      recipients: [recipient(alice), recipient(carol)],
+      recipients: [memberRecipient(alice), memberRecipient(carol)],
     });
     assert.equal(second.epoch, 1n);
     const secondUpload = await prepareKeyRecordUpload({
@@ -112,7 +113,10 @@ describe("key record publication", () => {
     });
     assert.deepEqual(
       updateKeys,
-      await updateKeysInstruction(vault.address, second.sharedViewingPublicKey),
+      await updateKeysInstruction(
+        vault.address,
+        bytes33(second.sharedViewingPublicKey),
+      ),
     );
     await chain.send(payer, publishSecond, [vault]);
     assert.deepEqual(
@@ -153,7 +157,7 @@ describe("key record publication", () => {
     const alice = newMember();
     const record = createKeyRecord({
       accountId: vault.address,
-      recipients: [recipient(alice)],
+      recipients: [memberRecipient(alice)],
     });
     for (const round of [1, 2]) {
       const upload = await prepareKeyRecordUpload({
@@ -190,7 +194,7 @@ describe("key record publication", () => {
     const alice = newMember();
     const record = createKeyRecord({
       accountId: vault.address,
-      recipients: [recipient(alice)],
+      recipients: [memberRecipient(alice)],
     });
     const upload = await prepareKeyRecordUpload({
       owner: vault.address,
@@ -236,13 +240,13 @@ describe("key record publication", () => {
     const alice = newMember();
     const first = createKeyRecord({
       accountId: vault.address,
-      recipients: [recipient(alice)],
+      recipients: [memberRecipient(alice)],
     });
     const second = rotatedKeyRecord({
       accountId: vault.address,
       record: first,
       rotator: alice,
-      recipients: [recipient(alice)],
+      recipients: [memberRecipient(alice)],
     });
     await assert.rejects(
       createKeyRecordInstructions({

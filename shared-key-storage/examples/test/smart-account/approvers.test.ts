@@ -17,6 +17,7 @@ import {
 import {
   ShieldedKeypair,
   ViewingKey,
+  bytes33,
   initializePoseidon,
 } from "@heliuslabs/spr/keypair";
 
@@ -29,6 +30,7 @@ import {
   type KeyRecord,
   type Member,
   memberFromKeypair,
+  memberRecipient,
   publishRecordInstructions,
   SYSTEM_PROGRAM_ADDRESS,
   updateKeysInstruction,
@@ -109,10 +111,7 @@ function keyRecordFor(
     epoch: BigInt(previousViewingKeys.length),
     secrets,
     previousViewingKeys,
-    recipients: members.map((member) => ({
-      key: member.signer.address,
-      viewingPublicKey: member.keypair.viewingPublicKey(),
-    })),
+    recipients: members.map(memberRecipient),
   });
   return { record, secrets };
 }
@@ -227,7 +226,10 @@ describe("approver checks", () => {
 
     // The same publication, but the closed record's rent goes elsewhere.
     const inner = [
-      await updateKeysInstruction(vault, record.sharedViewingPublicKey),
+      await updateKeysInstruction(
+        vault,
+        bytes33(record.sharedViewingPublicKey),
+      ),
       ...(await publishRecordInstructions({
         owner: vault,
         upload: uploaded,

@@ -14,6 +14,8 @@ import { LocalShieldedKeys } from "@heliuslabs/spr/transaction";
 
 import {
   type Member,
+  memberKemKeypair,
+  memberRecipient,
   prepareKeyRecordUpload,
   recoverSharedSecrets,
 } from "@heliuslabs/shared-key-storage";
@@ -62,9 +64,8 @@ async function createTwoOfTwo(
     creator: alice.signer,
     threshold: 2,
     signers: [alice, bob].map((member) => ({
-      key: member.signer.address,
+      ...memberRecipient(member),
       permissions: ALL_PERMISSIONS,
-      viewingPublicKey: member.keypair.viewingPublicKey(),
     })),
   });
   // The vault pays the registry rent and the SPP fees inside the Squads CPIs.
@@ -206,7 +207,7 @@ test(
         {
           key: carol.signer.address,
           permissions: ALL_PERMISSIONS,
-          viewingPublicKey: carol.keypair.viewingPublicKey(),
+          kemPublicKey: memberRecipient(carol).kemPublicKey,
         },
       ],
       threshold: 2,
@@ -255,7 +256,11 @@ test(
     );
     assert.throws(
       () =>
-        recoverSharedSecrets(rotation.record, bob.signer.address, bob.keypair),
+        recoverSharedSecrets(
+          rotation.record,
+          bob.signer.address,
+          memberKemKeypair(bob),
+        ),
       /no entry/,
     );
 
@@ -436,7 +441,7 @@ test(
           {
             key: bob.signer.address,
             permissions: SmartAccountPermission.Vote,
-            viewingPublicKey: bob.keypair.viewingPublicKey(),
+            kemPublicKey: memberRecipient(bob).kemPublicKey,
           },
         ],
       }),

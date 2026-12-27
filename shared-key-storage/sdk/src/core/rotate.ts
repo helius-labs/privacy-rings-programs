@@ -1,18 +1,17 @@
 /** The first key record and the next one of a rotation, for any wallet. */
 import type { Address } from "@solana/kit";
-import { ViewingKey } from "@heliuslabs/spr/keypair";
+import { MlKemPublicKey, ViewingKey } from "@heliuslabs/spr/keypair";
 
 import {
   buildKeyRecord,
   checkKeyHistory,
   generateNullifierKey,
   recoverOldViewingKeys,
-  recoverSharedSecrets,
   type KeyRecipient,
   type KeyRecord,
   type SharedSecrets,
 } from "../keyRecord.js";
-import { destroySecrets, type Member } from "./member.js";
+import { destroySecrets, recoverMemberSecrets, type Member } from "./member.js";
 
 /**
  * Key record 0 for `recipients`: a new shared viewing key and nullifier
@@ -56,11 +55,7 @@ export function rotatedKeyRecord(
   }>,
 ): KeyRecord {
   const { record } = input;
-  const secrets = recoverSharedSecrets(
-    record,
-    input.rotator.signer.address,
-    input.rotator.keypair,
-  );
+  const secrets = recoverMemberSecrets(record, input.rotator);
   const newSecrets: SharedSecrets = {
     viewingKey: ViewingKey.generate(),
     nullifierKey: secrets.nullifierKey,
@@ -82,4 +77,22 @@ export function rotatedKeyRecord(
     newSecrets.viewingKey.destroy();
     destroySecrets(secrets);
   }
+}
+
+/**
+ * The recipients of `record`'s signers that stay, with the KEM keys of their
+ * previous entries. `checkKeyHistory` requires a kept signer's KEM key to be
+ * unchanged, so a rotator cannot swap it.
+ */
+export function keptRecipients(
+  record: KeyRecord,
+  kept: readonly Address[],
+): KeyRecipient[] {
+  return kept.map((key) => {
+    const entry = record.entries.find((candidate) => candidate.signer === key);
+    if (entry === undefined) {
+      throw new Error(`kept signer ${key} has no entry in the previous record`);
+    }
+    return { key, kemPublicKey: MlKemPublicKey.fromBytes(entry.kemPublicKey) };
+  });
 }

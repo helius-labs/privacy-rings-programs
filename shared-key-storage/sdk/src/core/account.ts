@@ -8,7 +8,6 @@
  * owns the shielded UTXOs, and `signers` the wallet's members.
  */
 import type { Address } from "@solana/kit";
-import type { Bytes33 } from "@heliuslabs/spr/keypair";
 import type { SprClient } from "@heliuslabs/spr/client";
 
 import { isCurrentKeyRecord } from "../keyRecord.js";
@@ -21,7 +20,7 @@ import {
 /** What the user registry and the storage pointer say about the vault's keys. */
 export interface VaultRegistry {
   /** The registered shared viewing public key. */
-  readonly viewingPublicKey: Bytes33;
+  readonly viewingPublicKey: Uint8Array;
   /** The published key record, if any. */
   readonly current: KeyRecordPublication | undefined;
 }

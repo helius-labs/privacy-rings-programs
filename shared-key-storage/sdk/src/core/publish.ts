@@ -6,6 +6,7 @@
  * record, use `removeRecordInstructions`.
  */
 import type { Address, Instruction } from "@solana/kit";
+import { bytes33 } from "@heliuslabs/spr/keypair";
 
 import { encodeKeyRecord, type KeyRecord } from "../keyRecord.js";
 import {
@@ -61,7 +62,7 @@ export async function updateKeyRecordInstructions(
 ): Promise<Instruction[]> {
   const { vault, record, upload, predecessor } = input;
   return [
-    await updateKeysInstruction(vault, record.sharedViewingPublicKey),
+    await updateKeysInstruction(vault, bytes33(record.sharedViewingPublicKey)),
     ...(await publishRecordInstructions({
       owner: vault,
       upload,

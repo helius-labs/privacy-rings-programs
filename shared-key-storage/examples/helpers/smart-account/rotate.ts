@@ -12,12 +12,12 @@ import {
   checkInstructionsMatch,
   compareAddresses,
   type KeyRecord,
+  keptRecipients,
   type Member,
   prepareKeyRecordUpload,
   type RecordUpload,
   rotatedKeyRecord,
   updateKeyRecordInstructions,
-  withRegisteredViewingKeys,
 } from "@heliuslabs/shared-key-storage";
 import {
   checkSynchronousConsensus,
@@ -153,16 +153,14 @@ export async function rotateSmartAccount(
     input.settings,
     current,
   );
-  const kept = await withRegisteredViewingKeys(
-    input.client,
-    input.keep.map((key) => {
-      const signer = current.signers.find((entry) => entry.key === key);
-      if (signer === undefined) {
-        throw new Error(`${key} is not a current signer`);
-      }
-      return { key, permissions: signer.permissions };
-    }),
-  );
+  const keptKeys = keptRecipients(published.record, input.keep);
+  const kept: NewSigner[] = keptKeys.map((recipient) => {
+    const signer = current.signers.find((entry) => entry.key === recipient.key);
+    if (signer === undefined) {
+      throw new Error(`${recipient.key} is not a current signer`);
+    }
+    return { ...recipient, permissions: signer.permissions };
+  });
   const next: NewSigner[] = [...kept, ...input.add];
   const record = rotatedKeyRecord({
     accountId: input.settings,
