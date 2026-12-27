@@ -103,7 +103,7 @@ test(
     const members = await registeredMembers(client, payer, 3, t);
     const [alice, bob, carol] = members;
     assert(alice && bob && carol);
-    const recipient = ShieldedKeypair.generate();
+    const recipient = ShieldedKeypair.generateV1();
 
     // 1. Create: Alice creates a 2-of-2 account for Alice and Bob.
     const created = await createTwoOfTwo(client, payer, members, t);

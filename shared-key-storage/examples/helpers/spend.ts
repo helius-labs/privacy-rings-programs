@@ -83,7 +83,7 @@ export async function vaultTransactInstruction(
     const prepared = transfer.prepare();
     const [txKey] = await keys.shielded.transactionKeys([
       {
-        viewingPublicKey: keys.address.viewingPublicKey,
+        viewingPublicKey: input.secrets.viewingKey.publicKey(),
         firstNullifier: prepared.firstNullifier,
       },
     ]);
