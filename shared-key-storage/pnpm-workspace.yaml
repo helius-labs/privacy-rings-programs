@@ -3,5 +3,6 @@ packages:
   - examples
 allowBuilds:
   esbuild: true
+  "@heliuslabs/spr@https://codeload.github.com/helius-labs/privacy-rings/tar.gz/68a448056d6e4f1cfeb10889c7f91369492830cc#path:/sdk-libs/ts": true
 minimumReleaseAgeExclude:
   - "@heliuslabs/spr"

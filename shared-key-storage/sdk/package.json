@@ -20,7 +20,7 @@
     "test": "node --import tsx --test test/*.test.ts test/core/*.test.ts test/record/*.test.ts"
   },
   "devDependencies": {
-    "@heliuslabs/spr": "0.9.0-alpha",
+    "@heliuslabs/spr": "github:helius-labs/privacy-rings#68a448056d6e4f1cfeb10889c7f91369492830cc&path:/sdk-libs/ts",
     "@solana/kit": "^8.3.0",
     "@types/node": "^24.0.0",
     "litesvm": "1.6.2",
@@ -29,7 +29,7 @@
     "typescript": "^7.0.2"
   },
   "peerDependencies": {
-    "@heliuslabs/spr": "0.9.0-alpha",
+    "@heliuslabs/spr": "0.10.1-alpha",
     "@solana/kit": "^8.3.0"
   },
   "engines": {
