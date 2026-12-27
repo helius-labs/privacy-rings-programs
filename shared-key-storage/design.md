@@ -115,3 +115,4 @@ pub struct TaggedPubkey(Vec<u8>);
 2. Membership is public: the signers are listed in the Squads settings.
 3. A signer's `kem_pubkey` is fixed when the signer is added. A rotation copies it, and approvers reject a rotation that changes it. Changing it means removing the signer and adding it again.
 4. A replaced record's rent goes to the vault, not back to whoever paid for the upload.
+5. The shared viewing key is X25519 for now. ML-KEM shared viewing keys, rotated in later, need registry support.
