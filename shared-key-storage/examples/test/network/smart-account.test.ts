@@ -13,84 +13,37 @@ import { ShieldedKeypair, initializePoseidon } from "@heliuslabs/spr/keypair";
 import { LocalShieldedKeys } from "@heliuslabs/spr/transaction";
 
 import {
+  deriveMemberKemKeypair,
   type Member,
+  memberToKeyRecipient,
   prepareKeyRecordUpload,
   recoverSharedSecrets,
 } from "@heliuslabs/shared-key-storage";
 import { fetchSettings } from "../../helpers/smart-account/account.js";
-import { createSmartAccount } from "../../helpers/smart-account/create.js";
 import {
   executeTransactionSyncV2Instruction,
   ALL_PERMISSIONS,
   SmartAccountPermission,
 } from "../../helpers/smart-account/program.js";
 import { recoverSmartAccountVaultKeys } from "../../helpers/smart-account/recover.js";
+import { registerSmartAccountVaultInstruction } from "../../helpers/smart-account/register.js";
 import {
   checkRegistration,
-  registerSmartAccountVaultInstruction,
-} from "../../helpers/smart-account/register.js";
-import {
   checkRotation,
+  createSmartAccount,
   rotateSmartAccount,
-} from "../../helpers/smart-account/rotate.js";
+} from "../flows.js";
 import { smartAccountSpendInstruction } from "../../helpers/smart-account/spend.js";
 import { vaultKeys } from "../../helpers/spend.js";
 import {
   depositToVault,
   publishedRegistry,
-  registeredMembers,
+  createTwoOfTwo,
+  freshMembers,
   uploadRecord,
   vaultRegistry,
 } from "./steps.js";
 import { networkSetup, send, syncedSolBalance, transferSol } from "./send.js";
-
-/** Alice creates a 2-of-2 account for Alice and Bob and funds its vault. */
-async function createTwoOfTwo(
-  client: SprClient,
-  payer: TransactionSigner,
-  members: readonly Member[],
-  t: TestContext,
-) {
-  const [alice, bob] = members;
-  assert(alice && bob);
-  // The creator pays Squads' account rent; the sponsor pays transaction fees.
-  await send(client, payer, [
-    transferSol(payer, alice.signer.address, 30_000_000n),
-  ]);
-  const created = await createSmartAccount({
-    client,
-    creator: alice.signer,
-    threshold: 2,
-    signers: [alice, bob].map((member) => ({
-      key: member.signer.address,
-      permissions: ALL_PERMISSIONS,
-      viewingPublicKey: member.keypair.viewingPublicKey(),
-    })),
-  });
-  // The vault pays the registry rent and the SPP fees inside the Squads CPIs.
-  t.after(async () => {
-    const balance = await client.getBalance(created.vault);
-    if (balance === 0n) return;
-    const settings = await fetchSettings(client, created.settings);
-    const approvers = members
-      .filter((member) =>
-        settings.signers.some(({ key }) => key === member.signer.address),
-      )
-      .map((member) => member.signer);
-    await send(client, payer, [
-      await executeTransactionSyncV2Instruction({
-        settings: created.settings,
-        approvers,
-        inner: [transferSol(created.vault, payer.address, balance)],
-      }),
-    ]);
-  });
-  await send(client, payer, [
-    created.instruction,
-    transferSol(payer, created.vault, 20_000_000n),
-  ]);
-  return created;
-}
 
 test(
   "create, register, spend and rotate a private smart account",
@@ -98,27 +51,27 @@ test(
   async (t) => {
     await initializePoseidon();
     const { client, payer } = await networkSetup();
-    // 1. Derive: each signer registers its own keys.
-    const members = await registeredMembers(client, payer, 3, t);
-    const [alice, bob, carol] = members;
-    assert(alice && bob && carol);
-    const recipient = ShieldedKeypair.generate();
+    // 1. Derive: each signer derives its own shielded keypair.
+    const members = await freshMembers(client, payer, 3, t);
+    const [keypair1, keypair2, keypair3] = members;
+    assert(keypair1 && keypair2 && keypair3);
+    const recipient = ShieldedKeypair.generateV1();
 
-    // 1. Create: Alice creates a 2-of-2 account for Alice and Bob.
+    // 1. Create: Keypair 1 creates a 2-of-2 account for Keypair 1 and Keypair 2.
     const created = await createTwoOfTwo(client, payer, members, t);
     const settings = await fetchSettings(client, created.settings);
     assert.equal(settings.threshold, 2);
     assert.deepEqual(
       settings.signers.map((signer) => signer.key).sort(),
-      [alice.signer.address, bob.signer.address].sort(),
+      [keypair1.signer.address, keypair2.signer.address].sort(),
     );
 
     // Upload, check, then Register: each approver checks the frozen upload,
-    // opens its entry of record 0 and checks the Register instruction it is
+    // decrypts its entry of record 0 and checks the Register instruction it is
     // asked to sign; the vault registers the keys and points its storage
     // pointer at the record.
     const firstUpload = await prepareKeyRecordUpload({
-      owner: created.vault,
+      vault: created.vault,
       payer,
       record: created.record,
     });
@@ -126,18 +79,18 @@ test(
     const register = await registerSmartAccountVaultInstruction({
       client,
       settings: created.settings,
-      approvers: [alice.signer, bob.signer],
+      approvers: [keypair1.signer, keypair2.signer],
       record: created.record,
       upload: firstUpload.address,
     });
-    for (const approver of [alice, bob]) {
+    for (const approver of [keypair1, keypair2]) {
       await checkRegistration({
         client,
         settings: created.settings,
         record: created.record,
         upload: firstUpload.address,
         member: approver,
-        approvers: [alice.signer.address, bob.signer.address],
+        approvers: [keypair1.signer.address, keypair2.signer.address],
         proposed: [register],
       });
     }
@@ -146,19 +99,19 @@ test(
       await vaultRegistry(client, created.vault),
       publishedRegistry(created.record, firstUpload),
     );
-    const bobKeys = await recoverSmartAccountVaultKeys({
+    const keypair2Keys = await recoverSmartAccountVaultKeys({
       client,
       settings: created.settings,
-      member: bob,
+      member: keypair2,
     });
-    assert.deepEqual(bobKeys.record, created.record);
+    assert.deepEqual(keypair2Keys.record, created.record);
 
     // Fund the vault's private balance.
     const vault = vaultKeys(
       client,
       created.vault,
-      bobKeys.secrets,
-      bobKeys.viewingKeys,
+      keypair2Keys.sharedSecrets,
+      keypair2Keys.viewingKeys,
     );
     await depositToVault(client, payer, vault.address, 10_000_000n);
     const funded = await syncedSolBalance(
@@ -168,14 +121,14 @@ test(
       10_000_000n,
     );
 
-    // 3. Spend: Bob initiates a 3,000,000-lamport payment, Alice approves.
+    // 3. Spend: Keypair 2 initiates a 3,000,000-lamport payment, Keypair 1 approves.
     await send(client, payer, [
       await smartAccountSpendInstruction({
         client,
         settings: created.settings,
-        approvers: [alice.signer, bob.signer],
-        secrets: bobKeys.secrets,
-        viewingKeys: bobKeys.viewingKeys,
+        approvers: [keypair1.signer, keypair2.signer],
+        secrets: keypair2Keys.sharedSecrets,
+        viewingKeys: keypair2Keys.viewingKeys,
         inputs: funded.balance(SOL_MINT).utxos,
         payments: [
           {
@@ -194,39 +147,39 @@ test(
       3_000_000n,
     );
 
-    // 2. Rotate: Alice replaces Bob with Carol, threshold stays 2.
+    // 2. Rotate: Keypair 1 replaces Keypair 2 with Keypair 3, threshold stays 2.
     const rotation = await rotateSmartAccount({
       client,
       settings: created.settings,
-      rotator: alice,
+      rotator: keypair1,
       payer,
-      approvers: [alice.signer, bob.signer],
-      keep: [alice.signer.address],
+      approvers: [keypair1.signer, keypair2.signer],
+      keep: [keypair1.signer.address],
       add: [
         {
-          key: carol.signer.address,
+          signer: keypair3.signer.address,
           permissions: ALL_PERMISSIONS,
-          viewingPublicKey: carol.keypair.viewingPublicKey(),
+          kemPublicKey: memberToKeyRecipient(keypair3).kemPublicKey,
         },
       ],
       threshold: 2,
     });
     assert.equal(rotation.record.epoch, 1n);
     // Approve: both approvers check the upload and the instructions they
-    // are asked to sign. Alice stays a signer, so she also opens her entry;
-    // Bob is removed and has none.
+    // are asked to sign. Keypair 1 stays a signer, so it also decrypts its entry;
+    // Keypair 2 is removed and has none.
     await uploadRecord(client, payer, created.vault, rotation.upload, t);
-    for (const approver of [alice, bob]) {
+    for (const approver of [keypair1, keypair2]) {
       await checkRotation({
         client,
         settings: created.settings,
         record: rotation.record,
         upload: rotation.upload.address,
         member: approver,
-        approvers: [alice.signer.address, bob.signer.address],
-        rentPayer: alice.signer.address,
-        keep: [alice.signer.address],
-        add: [{ key: carol.signer.address, permissions: ALL_PERMISSIONS }],
+        approvers: [keypair1.signer.address, keypair2.signer.address],
+        rentPayer: keypair1.signer.address,
+        keep: [keypair1.signer.address],
+        add: [{ key: keypair3.signer.address, permissions: ALL_PERMISSIONS }],
         threshold: 2,
         proposed: rotation.instructions,
       });
@@ -243,7 +196,7 @@ test(
     const rotated = await fetchSettings(client, created.settings);
     assert.deepEqual(
       rotated.signers.map((signer) => signer.key).sort(),
-      [alice.signer.address, carol.signer.address].sort(),
+      [keypair1.signer.address, keypair3.signer.address].sort(),
     );
     assert.deepEqual(
       await vaultRegistry(client, created.vault),
@@ -255,58 +208,62 @@ test(
     );
     assert.throws(
       () =>
-        recoverSharedSecrets(rotation.record, bob.signer.address, bob.keypair),
+        recoverSharedSecrets(
+          rotation.record,
+          keypair2.signer.address,
+          deriveMemberKemKeypair(keypair2),
+        ),
       /no entry/,
     );
 
-    // Carol can decrypt the remaining UTXO even though it predates her membership.
-    const carolKeys = await recoverSmartAccountVaultKeys({
+    // Keypair 3 can decrypt the remaining UTXO even though it predates its membership.
+    const keypair3Keys = await recoverSmartAccountVaultKeys({
       client,
       settings: created.settings,
-      member: carol,
+      member: keypair3,
     });
-    assert.equal(carolKeys.viewingKeys.length, 2);
-    const carolVault = vaultKeys(
+    assert.equal(keypair3Keys.viewingKeys.length, 2);
+    const keypair3Vault = vaultKeys(
       client,
       created.vault,
-      carolKeys.secrets,
-      carolKeys.viewingKeys,
+      keypair3Keys.sharedSecrets,
+      keypair3Keys.viewingKeys,
     );
     await syncedSolBalance(
       client,
-      carolVault.address,
-      carolVault.shielded,
+      keypair3Vault.address,
+      keypair3Vault.shielded,
       7_000_000n,
     );
 
-    // Alice was a signer before the rotate, so she still opens the vault's
+    // Keypair 1 was a signer before the rotate, so it still decrypts the vault's
     // older UTXO with the earlier viewing key retained in the current record,
-    // and spends it with Carol.
-    const aliceKeys = await recoverSmartAccountVaultKeys({
+    // and spends it with Keypair 3.
+    const keypair1Keys = await recoverSmartAccountVaultKeys({
       client,
       settings: created.settings,
-      member: alice,
+      member: keypair1,
     });
-    assert.equal(aliceKeys.viewingKeys.length, 2);
-    const aliceVault = vaultKeys(
+    assert.equal(keypair1Keys.viewingKeys.length, 2);
+    const keypair1Vault = vaultKeys(
       client,
       created.vault,
-      aliceKeys.secrets,
-      aliceKeys.viewingKeys,
+      keypair1Keys.sharedSecrets,
+      keypair1Keys.viewingKeys,
     );
     const beforeSpend = await syncedSolBalance(
       client,
-      aliceVault.address,
-      aliceVault.shielded,
+      keypair1Vault.address,
+      keypair1Vault.shielded,
       7_000_000n,
     );
     await send(client, payer, [
       await smartAccountSpendInstruction({
         client,
         settings: created.settings,
-        approvers: [alice.signer, carol.signer],
-        secrets: aliceKeys.secrets,
-        viewingKeys: aliceKeys.viewingKeys,
+        approvers: [keypair1.signer, keypair3.signer],
+        secrets: keypair1Keys.sharedSecrets,
+        viewingKeys: keypair1Keys.viewingKeys,
         inputs: beforeSpend.balance(SOL_MINT).utxos,
         payments: [
           {
@@ -318,11 +275,11 @@ test(
       }),
     ]);
 
-    // The same keys also open the change sent under the new viewing key.
+    // The same keys also decrypt the change sent under the new viewing key.
     await syncedSolBalance(
       client,
-      carolVault.address,
-      carolVault.shielded,
+      keypair3Vault.address,
+      keypair3Vault.shielded,
       5_000_000n,
     );
     await syncedSolBalance(
@@ -337,10 +294,10 @@ test(
     const keyOnly = await rotateSmartAccount({
       client,
       settings: created.settings,
-      rotator: carol,
+      rotator: keypair3,
       payer,
-      approvers: [alice.signer, carol.signer],
-      keep: [alice.signer.address, carol.signer.address],
+      approvers: [keypair1.signer, keypair3.signer],
+      keep: [keypair1.signer.address, keypair3.signer.address],
       add: [],
       threshold: 2,
     });
@@ -351,10 +308,10 @@ test(
       settings: created.settings,
       record: keyOnly.record,
       upload: keyOnly.upload.address,
-      member: alice,
-      approvers: [alice.signer.address, carol.signer.address],
-      rentPayer: carol.signer.address,
-      keep: [alice.signer.address, carol.signer.address],
+      member: keypair1,
+      approvers: [keypair1.signer.address, keypair3.signer.address],
+      rentPayer: keypair3.signer.address,
+      keep: [keypair1.signer.address, keypair3.signer.address],
       add: [],
       threshold: 2,
       proposed: keyOnly.instructions,
@@ -366,23 +323,23 @@ test(
     );
     assert.equal(await client.getAccount(firstUpload.address), undefined);
     assert.equal(await client.getAccount(rotation.upload.address), undefined);
-    const carolAfter = await recoverSmartAccountVaultKeys({
+    const keypair3After = await recoverSmartAccountVaultKeys({
       client,
       settings: created.settings,
-      member: carol,
+      member: keypair3,
     });
-    assert.equal(carolAfter.record.epoch, 2n);
-    assert.equal(carolAfter.viewingKeys.length, 3);
-    const carolAfterVault = vaultKeys(
+    assert.equal(keypair3After.record.epoch, 2n);
+    assert.equal(keypair3After.viewingKeys.length, 3);
+    const keypair3AfterVault = vaultKeys(
       client,
       created.vault,
-      carolAfter.secrets,
-      carolAfter.viewingKeys,
+      keypair3After.sharedSecrets,
+      keypair3After.viewingKeys,
     );
     await syncedSolBalance(
       client,
-      carolAfterVault.address,
-      carolAfterVault.shielded,
+      keypair3AfterVault.address,
+      keypair3AfterVault.shielded,
       5_000_000n,
     );
   },
@@ -394,17 +351,17 @@ test(
   async (t) => {
     await initializePoseidon();
     const { client, payer } = await networkSetup();
-    const members = await registeredMembers(client, payer, 2, t);
-    const [alice, bob] = members;
-    assert(alice && bob);
+    const members = await freshMembers(client, payer, 2, t);
+    const [keypair1, keypair2] = members;
+    assert(keypair1 && keypair2);
     const created = await createTwoOfTwo(client, payer, members, t);
     const rotateKeys = {
       client,
       settings: created.settings,
-      rotator: alice,
+      rotator: keypair1,
       payer,
-      approvers: [alice.signer, bob.signer],
-      keep: [alice.signer.address, bob.signer.address],
+      approvers: [keypair1.signer, keypair2.signer],
+      keep: [keypair1.signer.address, keypair2.signer.address],
       add: [],
       threshold: 2,
     };
@@ -413,7 +370,7 @@ test(
     await assert.rejects(rotateSmartAccount(rotateKeys), /not registered/);
 
     const firstUpload = await prepareKeyRecordUpload({
-      owner: created.vault,
+      vault: created.vault,
       payer,
       record: created.record,
     });
@@ -421,7 +378,7 @@ test(
     const register = await registerSmartAccountVaultInstruction({
       client,
       settings: created.settings,
-      approvers: [alice.signer, bob.signer],
+      approvers: [keypair1.signer, keypair2.signer],
       record: created.record,
       upload: firstUpload.address,
     });
@@ -431,12 +388,12 @@ test(
     await assert.rejects(
       rotateSmartAccount({
         ...rotateKeys,
-        keep: [alice.signer.address],
+        keep: [keypair1.signer.address],
         add: [
           {
-            key: bob.signer.address,
+            signer: keypair2.signer.address,
             permissions: SmartAccountPermission.Vote,
-            viewingPublicKey: bob.keypair.viewingPublicKey(),
+            kemPublicKey: memberToKeyRecipient(keypair2).kemPublicKey,
           },
         ],
       }),

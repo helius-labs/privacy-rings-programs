@@ -17,6 +17,7 @@ import {
 import {
   ShieldedKeypair,
   ViewingKey,
+  bytes33,
   initializePoseidon,
 } from "@heliuslabs/spr/keypair";
 
@@ -28,7 +29,8 @@ import {
   generateNullifierKey,
   type KeyRecord,
   type Member,
-  memberFromKeypair,
+  memberFromShieldedKeypair,
+  memberToKeyRecipient,
   publishRecordInstructions,
   SYSTEM_PROGRAM_ADDRESS,
   updateKeysInstruction,
@@ -41,18 +43,13 @@ import {
   type SmartAccountSigner,
   smartAccountAddress,
 } from "../../helpers/smart-account/program.js";
+import { registerSmartAccountVaultInstruction } from "../../helpers/smart-account/register.js";
+import { rotateSmartAccountInstructions } from "../../helpers/smart-account/rotate.js";
+import { checkRegistration, checkRotation } from "../flows.js";
 import {
-  checkRegistration,
-  registerSmartAccountVaultInstruction,
-} from "../../helpers/smart-account/register.js";
-import {
-  checkRotation,
-  rotateSmartAccountInstructions,
-} from "../../helpers/smart-account/rotate.js";
-import {
-  accountClient,
-  publish,
-  upload,
+  createFakeSprClient,
+  seedPublishedRecord,
+  seedUploadedRecord,
   type FakeAccounts,
 } from "../../../sdk/test/storageAccounts.js";
 
@@ -63,7 +60,7 @@ async function newAddress(): Promise<Address> {
 }
 
 function newMember(): Member {
-  return memberFromKeypair(ShieldedKeypair.generate());
+  return memberFromShieldedKeypair(ShieldedKeypair.generate());
 }
 
 function signerWithAllPermissions(member: Member): SmartAccountSigner {
@@ -109,49 +106,50 @@ function keyRecordFor(
     epoch: BigInt(previousViewingKeys.length),
     secrets,
     previousViewingKeys,
-    recipients: members.map((member) => ({
-      key: member.signer.address,
-      viewingPublicKey: member.keypair.viewingPublicKey(),
-    })),
+    recipients: members.map(memberToKeyRecipient),
   });
   return { record, secrets };
 }
 
 /**
- * A 2-of-2 account of Alice and Bob with record 0 published, and a proposed
- * rotation that keeps Alice, removes Bob and adds Carol.
+ * A 2-of-2 account of Keypair 1 and Keypair 2 with record 0 published, and a proposed
+ * rotation that keeps Keypair 1, removes Keypair 2 and adds Keypair 3.
  */
 async function rotationScenario() {
-  const [alice, bob, carol] = [newMember(), newMember(), newMember()];
+  const [keypair1, keypair2, keypair3] = [
+    newMember(),
+    newMember(),
+    newMember(),
+  ];
   const settings = await newAddress();
   const vault = await smartAccountAddress(settings);
-  const currentSigners = [alice, bob].map(signerWithAllPermissions);
+  const currentSigners = [keypair1, keypair2].map(signerWithAllPermissions);
   const accounts: FakeAccounts = new Map();
   accounts.set(settings, {
     owner: SMART_ACCOUNT_PROGRAM_ADDRESS,
     data: settingsAccountBytes(currentSigners, 2),
   });
-  const first = keyRecordFor(settings, [alice, bob], []);
+  const first = keyRecordFor(settings, [keypair1, keypair2], []);
   const predecessor = await newAddress();
-  await publish(accounts, {
+  await seedPublishedRecord(accounts, {
     owner: vault,
-    record: predecessor,
+    recordAddress: predecessor,
     bytes: encodeKeyRecord(first.record),
   });
   const anotherRecord = (): KeyRecord =>
-    keyRecordFor(settings, [alice, carol], [first.secrets.viewingKey], {
+    keyRecordFor(settings, [keypair1, keypair3], [first.secrets.viewingKey], {
       viewingKey: ViewingKey.generate(),
       nullifierKey: first.secrets.nullifierKey,
     }).record;
   const record = anotherRecord();
   const uploaded = await newAddress();
-  upload(accounts, {
+  seedUploadedRecord(accounts, {
     owner: vault,
-    record: uploaded,
+    recordAddress: uploaded,
     bytes: encodeKeyRecord(record),
   });
-  const approvers = [alice.signer.address, bob.signer.address];
-  const add = [signerWithAllPermissions(carol)];
+  const approvers = [keypair1.signer.address, keypair2.signer.address];
+  const add = [signerWithAllPermissions(keypair3)];
   /** The rotator's instructions, optionally built from changed input. */
   const propose = (
     changed: Partial<Parameters<typeof rotateSmartAccountInstructions>[0]> = {},
@@ -160,37 +158,37 @@ async function rotationScenario() {
       settings,
       current: decodeSettings(settingsAccountBytes(currentSigners, 2)),
       approvers: approvers.map((approver) => createNoopSigner(approver)),
-      rentPayer: createNoopSigner(alice.signer.address),
+      rentPayer: createNoopSigner(keypair1.signer.address),
       record,
       upload: uploaded,
       predecessor,
-      next: [signerWithAllPermissions(alice), ...add],
+      next: [signerWithAllPermissions(keypair1), ...add],
       threshold: 2,
       ...changed,
     });
   const check = (
     proposed: readonly Instruction[],
-    member: Member = alice,
+    member: Member = keypair1,
     changed: Partial<Parameters<typeof checkRotation>[0]> = {},
   ) =>
     checkRotation({
-      client: accountClient(accounts),
+      client: createFakeSprClient(accounts),
       settings,
       record,
       upload: uploaded,
       member,
       approvers,
-      rentPayer: alice.signer.address,
-      keep: [alice.signer.address],
+      rentPayer: keypair1.signer.address,
+      keep: [keypair1.signer.address],
       add,
       threshold: 2,
       proposed,
       ...changed,
     });
   return {
-    alice,
-    bob,
-    carol,
+    keypair1,
+    keypair2,
+    keypair3,
     settings,
     vault,
     record,
@@ -213,9 +211,9 @@ describe("approver checks", () => {
     const proposed = await scenario.propose();
     // The publication and the settings change.
     assert.equal(proposed.length, 2);
-    await scenario.check(proposed, scenario.alice);
-    // Bob is removed and has no entry; the instructions are still checked.
-    await scenario.check(proposed, scenario.bob);
+    await scenario.check(proposed, scenario.keypair1);
+    // Keypair 2 is removed and has no entry; the instructions are still checked.
+    await scenario.check(proposed, scenario.keypair2);
   });
 
   it("rejects Rotate instructions that differ from the approved rotation", async () => {
@@ -227,12 +225,15 @@ describe("approver checks", () => {
 
     // The same publication, but the closed record's rent goes elsewhere.
     const inner = [
-      await updateKeysInstruction(vault, record.sharedViewingPublicKey),
+      await updateKeysInstruction(
+        vault,
+        bytes33(record.sharedViewingPublicKey),
+      ),
       ...(await publishRecordInstructions({
         owner: vault,
-        upload: uploaded,
-        predecessor,
-        bytes: encodeKeyRecord(record),
+        uploadAddress: uploaded,
+        predecessorAddress: predecessor,
+        recordBytes: encodeKeyRecord(record),
       })),
     ];
     const close = inner.at(-1);
@@ -285,8 +286,8 @@ describe("approver checks", () => {
         "other permissions for the added signer",
         await scenario.propose({
           next: [
-            signerWithAllPermissions(scenario.alice),
-            { key: scenario.carol.signer.address, permissions: 1 },
+            signerWithAllPermissions(scenario.keypair1),
+            { key: scenario.keypair3.signer.address, permissions: 1 },
           ],
         }),
         /instruction 1/,
@@ -303,23 +304,26 @@ describe("approver checks", () => {
     const scenario = await rotationScenario();
     const proposed = await scenario.propose();
     const notTheRecordsSigners = /not the key record's signers/;
-    // The approver expects Bob to stay; the rotation drops him.
+    // The approver expects Keypair 2 to stay; the rotation drops him.
     await assert.rejects(
-      scenario.check(proposed, scenario.bob, {
-        keep: [scenario.alice.signer.address, scenario.bob.signer.address],
+      scenario.check(proposed, scenario.keypair2, {
+        keep: [
+          scenario.keypair1.signer.address,
+          scenario.keypair2.signer.address,
+        ],
       }),
       notTheRecordsSigners,
     );
     // The approver agreed to add nobody.
     await assert.rejects(
-      scenario.check(proposed, scenario.alice, { add: [] }),
+      scenario.check(proposed, scenario.keypair1, { add: [] }),
       notTheRecordsSigners,
     );
     // The approver agreed to add someone the record has no entry for.
     await assert.rejects(
-      scenario.check(proposed, scenario.alice, {
+      scenario.check(proposed, scenario.keypair1, {
         add: [
-          signerWithAllPermissions(scenario.carol),
+          signerWithAllPermissions(scenario.keypair3),
           signerWithAllPermissions(newMember()),
         ],
       }),
@@ -327,49 +331,52 @@ describe("approver checks", () => {
     );
     // Only current signers can be kept, and only new ones added.
     await assert.rejects(
-      scenario.check(proposed, scenario.alice, {
-        keep: [scenario.carol.signer.address],
+      scenario.check(proposed, scenario.keypair1, {
+        keep: [scenario.keypair3.signer.address],
       }),
       /is not a current signer/,
     );
     await assert.rejects(
-      scenario.check(proposed, scenario.alice, {
-        add: [signerWithAllPermissions(scenario.alice)],
+      scenario.check(proposed, scenario.keypair1, {
+        add: [signerWithAllPermissions(scenario.keypair1)],
       }),
       /already a signer/,
     );
     // The approver agreed to another threshold.
     await assert.rejects(
-      scenario.check(proposed, scenario.alice, { threshold: 1 }),
+      scenario.check(proposed, scenario.keypair1, { threshold: 1 }),
       /instruction 1/,
     );
     // One approver cannot meet the threshold of two.
     await assert.rejects(
-      scenario.check(proposed, scenario.alice, {
-        approvers: [scenario.alice.signer.address],
+      scenario.check(proposed, scenario.keypair1, {
+        approvers: [scenario.keypair1.signer.address],
       }),
       /need 2 voting approvers/,
     );
   });
 
   it("checks the Register instruction the same way", async () => {
-    const [alice, bob] = [newMember(), newMember()];
+    const [keypair1, keypair2] = [newMember(), newMember()];
     const settings = await newAddress();
     const vault = await smartAccountAddress(settings);
     const accounts: FakeAccounts = new Map();
     accounts.set(settings, {
       owner: SMART_ACCOUNT_PROGRAM_ADDRESS,
-      data: settingsAccountBytes([alice, bob].map(signerWithAllPermissions), 2),
+      data: settingsAccountBytes(
+        [keypair1, keypair2].map(signerWithAllPermissions),
+        2,
+      ),
     });
-    const { record } = keyRecordFor(settings, [alice, bob], []);
+    const { record } = keyRecordFor(settings, [keypair1, keypair2], []);
     const uploaded = await newAddress();
-    upload(accounts, {
+    seedUploadedRecord(accounts, {
       owner: vault,
-      record: uploaded,
+      recordAddress: uploaded,
       bytes: encodeKeyRecord(record),
     });
-    const client = accountClient(accounts);
-    const approvers = [alice.signer.address, bob.signer.address];
+    const client = createFakeSprClient(accounts);
+    const approvers = [keypair1.signer.address, keypair2.signer.address];
     const register = (published: Address) =>
       registerSmartAccountVaultInstruction({
         client,
@@ -384,7 +391,7 @@ describe("approver checks", () => {
         settings,
         record,
         upload: uploaded,
-        member: bob,
+        member: keypair2,
         approvers,
         proposed,
       });

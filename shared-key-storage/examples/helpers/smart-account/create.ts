@@ -1,11 +1,7 @@
-/** Create (design.md, steps 3 and 4) for a Squads smart account. */
+/** The Squads side of Create: the next account's addresses and its instruction. */
 import type { Address, Instruction, TransactionSigner } from "@solana/kit";
 import type { SprClient } from "@heliuslabs/spr/client";
 
-import {
-  createKeyRecord,
-  type KeyRecord,
-} from "@heliuslabs/shared-key-storage";
 import {
   createSmartAccountInstruction,
   decodeProgramConfig,
@@ -16,50 +12,53 @@ import {
 import { accountData } from "../account.js";
 import { sortedSigners, type NewSigner } from "./account.js";
 
-export interface CreatedSmartAccount {
+/** The account Squads creates next, and where its fees go. */
+export interface NextSmartAccount {
+  /** The Settings address; it is the key record's `account_id`. */
   readonly settings: Address;
   readonly vault: Address;
-  /** Record 0; Register writes it on chain. */
-  readonly record: KeyRecord;
-  /** The `createSmartAccount` instruction; the creator signs it. */
-  readonly instruction: Instruction;
+  readonly treasury: Address;
 }
 
 /**
- * Create steps 3 and 4: generates the shared secrets and key record 0, and
- * returns the `createSmartAccount` instruction. The creator sends the
- * instruction and hands `record` to the other signers for Register.
- *
- * The Settings address comes from the Squads account counter, so another
- * account created in between makes the instruction fail; build again then.
+ * The addresses of the next Squads smart account. The Settings address comes
+ * from the Squads account counter, so another account created in between
+ * makes the create instruction fail; build again then.
  */
-export async function createSmartAccount(
-  input: Readonly<{
-    client: SprClient;
-    creator: TransactionSigner;
-    signers: readonly NewSigner[];
-    threshold: number;
-  }>,
-): Promise<CreatedSmartAccount> {
-  const configData = await accountData(
-    input.client,
-    await programConfigAddress(),
-  );
+export async function nextSmartAccount(
+  client: SprClient,
+): Promise<NextSmartAccount> {
+  const configData = await accountData(client, await programConfigAddress());
   if (configData === undefined)
     throw new Error("the Squads ProgramConfig account is missing");
   const config = decodeProgramConfig(configData);
   const settings = await settingsAddress(config.smartAccountIndex + 1n);
-  const vault = await smartAccountAddress(settings);
-  const record = createKeyRecord({
-    accountId: settings,
-    recipients: input.signers,
-  });
-  const instruction = await createSmartAccountInstruction({
-    creator: input.creator,
-    treasury: config.treasury,
+  return {
     settings,
-    signers: sortedSigners(input.signers),
+    vault: await smartAccountAddress(settings),
+    treasury: config.treasury,
+  };
+}
+
+/** Squads `createSmartAccount` for `account`; the creator signs it. */
+export function smartAccountCreateInstruction(
+  input: Readonly<{
+    creator: TransactionSigner;
+    account: NextSmartAccount;
+    signers: readonly NewSigner[];
+    threshold: number;
+  }>,
+): Promise<Instruction> {
+  return createSmartAccountInstruction({
+    creator: input.creator,
+    treasury: input.account.treasury,
+    settings: input.account.settings,
+    signers: sortedSigners(
+      input.signers.map(({ signer, permissions }) => ({
+        key: signer,
+        permissions,
+      })),
+    ),
     threshold: input.threshold,
   });
-  return { settings, vault, record, instruction };
 }

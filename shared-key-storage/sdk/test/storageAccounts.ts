@@ -30,7 +30,7 @@ export function recordAccountBytes(
 }
 
 /** An RPC whose `getAccountInfo` reads from `accounts`. */
-export function accountRpc(accounts: FakeAccounts): StorageRpc {
+export function createFakeStorageRpc(accounts: FakeAccounts): StorageRpc {
   return {
     getAccountInfo: (address: Address) => ({
       send: async () => {
@@ -57,37 +57,43 @@ export function accountRpc(accounts: FakeAccounts): StorageRpc {
 }
 
 /** A client whose Solana RPC reads from `accounts`. */
-export function accountClient(accounts: FakeAccounts): SprClient {
-  return { solanaRpc: accountRpc(accounts) } as unknown as SprClient;
+export function createFakeSprClient(accounts: FakeAccounts): SprClient {
+  return {
+    solanaRpc: createFakeStorageRpc(accounts),
+  } as unknown as SprClient;
 }
 
-/** Adds an upload of `bytes` at `record`, frozen under `owner`. */
-export function upload(
+/** Adds an upload of `bytes` at `recordAddress`, frozen under `owner`. */
+export function seedUploadedRecord(
   accounts: FakeAccounts,
-  input: Readonly<{ owner: Address; record: Address; bytes: Uint8Array }>,
+  input: Readonly<{
+    owner: Address;
+    recordAddress: Address;
+    bytes: Uint8Array;
+  }>,
 ): void {
-  accounts.set(input.record, {
+  accounts.set(input.recordAddress, {
     owner: RECORD_PROGRAM_ADDRESS,
     data: recordAccountBytes(input.owner, input.bytes),
   });
 }
 
 /** Adds `owner`'s pointer and the published record it names. */
-export async function publish(
+export async function seedPublishedRecord(
   accounts: FakeAccounts,
   input: Readonly<{
     owner: Address;
-    record: Address;
+    recordAddress: Address;
     bytes: Uint8Array;
   }>,
 ): Promise<void> {
-  upload(accounts, input);
+  seedUploadedRecord(accounts, input);
   accounts.set(await storagePointerAddress(input.owner), {
     owner: RECORD_PROGRAM_ADDRESS,
     data: recordAccountBytes(
       input.owner,
       encodeStoragePointer({
-        current: input.record,
+        currentRecordAddress: input.recordAddress,
         dataHash: storageDataHash(input.bytes),
       }),
     ),

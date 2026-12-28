@@ -1,113 +1,265 @@
 /**
- * Encryption of key record secrets. Encrypting `plaintext` to recipient public
- * key `R` under ephemeral secret `e` (public key `E`):
+ * Encryption of key record secrets (design.md, "Encryption"). Two shapes:
  *
- *   dh  = X25519(e, R)
- *   key = HKDF-SHA256(ikm = dh, salt = E || R, info) -> 32 bytes
- *   ct  = AES-256-CTR(key, iv = 0^16, plaintext)
+ * - To a signer: the key comes from a context-bound ML-KEM-1024 encapsulation
+ *   to the signer's key. Every encapsulation is fresh, so the key encrypts one
+ *   plaintext and the all-zero GCM nonce never repeats under it.
+ * - Under the shared viewing secret: the key and nonce come from HKDF-SHA3-512
+ *   over that secret, with a random salt stored beside the ciphertext, so
+ *   encrypting a different secret at the same position never reuses a nonce.
  *
- * The HKDF info separates the signer, nullifier and indexed historical-key
- * domains, so the zero IV never repeats under a derived key.
+ * Both bind the record's account, its epoch and the kind of secret into the
+ * key. AES-256-GCM authenticates the ciphertext, but anyone can encrypt to a
+ * signer's public key, so a successful decryption does not show who wrote the
+ * entry. The caller checks every decrypted secret against the record's public
+ * keys.
  */
-import { createCipheriv, hkdfSync } from "node:crypto";
-
 import {
-  X25519Keypair,
-  X25519PublicKey,
-  type Bytes33,
-} from "@heliuslabs/spr/keypair";
+  createCipheriv,
+  createDecipheriv,
+  hkdfSync,
+  randomFillSync,
+} from "node:crypto";
 
-import { ByteWriter } from "./bytes.js";
+import { getAddressEncoder, type Address } from "@solana/kit";
+import type { MlKemKeypair, MlKemPublicKey } from "@heliuslabs/spr/keypair";
 
-const utf8 = new TextEncoder();
-/** Info for the shared viewing secret, encrypted to each signer. */
-export const KEY_INFO = utf8.encode("zolana-examples/smart-account-client/key");
-/** Info for the nullifier secret, encrypted to the shared viewing key. */
-export const NULLIFIER_INFO = utf8.encode(
-  "zolana-examples/smart-account-client/nullifier",
+const addressEncoder = getAddressEncoder();
+const utf8Encoder = new TextEncoder();
+
+/** The AES-256-GCM authentication tag appended to every ciphertext. */
+export const AES_GCM_TAG_LENGTH = 16;
+/** The random salt stored with every ciphertext under the shared secret. */
+export const HKDF_SALT_LENGTH = 16;
+
+/** Which secret an encryption carries, so one kind cannot decrypt as another. */
+export const SecretKind = Object.freeze({
+  Nullifier: 0,
+  X25519ViewingKey: 1,
+  ViewRoot: 2,
+} as const);
+export type SecretKind = (typeof SecretKind)[keyof typeof SecretKind];
+
+const ENTRY_CONTEXT_LABEL = utf8Encoder.encode(
+  "shared-key-storage/key-record/entry/v1",
 );
-const OLD_KEY_INFO = utf8.encode(
-  "zolana-examples/smart-account-client/old-key",
+const SECRET_KDF_LABEL = utf8Encoder.encode(
+  "shared-key-storage/key-record/secret/v1",
 );
 
-/** Info for historical viewing secret `index`: `OLD_KEY_INFO || LE32(index)`. */
-export function oldKeyInfo(index: number): Uint8Array {
-  return new ByteWriter().bytes(OLD_KEY_INFO).u32(index).finish();
+/** Where a ciphertext sits: the account, the epoch and the kind of secret. */
+export interface EncryptionScope {
+  readonly accountId: Address;
+  readonly epoch: bigint;
+  readonly kind: SecretKind;
 }
 
-/** A recipient's view of its own X25519 key: an ECDH and its public key. */
-export interface SignerViewingKey {
-  publicKey(): X25519PublicKey;
-  ecdh(counterparty: X25519PublicKey): Uint8Array;
+function encodeBigEndian(value: bigint, length: number): Uint8Array {
+  const encodedBytes = new Uint8Array(length);
+  let remaining = value;
+  for (let offset = length - 1; offset >= 0; offset -= 1) {
+    encodedBytes.set([Number(remaining & 0xffn)], offset);
+    remaining >>= 8n;
+  }
+  if (remaining !== 0n) throw new RangeError("value does not fit its field");
+  return encodedBytes;
 }
 
-function streamKey(
-  dh: Uint8Array,
-  ephemeralPublicKey: Uint8Array,
-  recipientPublicKey: Uint8Array,
-  info: Uint8Array,
-): Buffer {
-  const salt = new Uint8Array(
-    ephemeralPublicKey.length + recipientPublicKey.length,
+function concatBytes(...parts: readonly ArrayLike<number>[]): Uint8Array {
+  const combinedBytes = new Uint8Array(
+    parts.reduce((sum, part) => sum + part.length, 0),
   );
-  salt.set(ephemeralPublicKey, 0);
-  salt.set(recipientPublicKey, ephemeralPublicKey.length);
-  return Buffer.from(hkdfSync("sha256", dh, salt, info, 32));
-}
-
-/**
- * AES-256-CTR with a zero IV; encryption and decryption are the same. Zeroes
- * the key and the intermediate buffers; the caller owns the returned copy.
- */
-function ctrApply(key: Buffer, data: Uint8Array): Uint8Array {
-  const cipher = createCipheriv("aes-256-ctr", key, Buffer.alloc(16));
-  const parts = [cipher.update(data), cipher.final()];
-  const joined = Buffer.concat(parts);
-  try {
-    return new Uint8Array(joined);
-  } finally {
-    key.fill(0);
-    joined.fill(0);
-    parts.forEach((part) => part.fill(0));
+  let offset = 0;
+  for (const part of parts) {
+    combinedBytes.set(part, offset);
+    offset += part.length;
   }
+  return combinedBytes;
 }
 
-/** Encrypts `plaintext` to `recipient` under `ephemeral` in domain `info`. */
-export function encryptTo(
-  ephemeral: X25519Keypair,
-  recipient: X25519PublicKey,
+/** An application label first, then fixed-length fields, so nothing is ambiguous. */
+function encodeLabelledFields(
+  label: Uint8Array,
+  ...fields: readonly ArrayLike<number>[]
+) {
+  return concatBytes(Uint8Array.of(label.length), label, ...fields);
+}
+
+function encodeEncryptionScope(scope: EncryptionScope): Uint8Array {
+  return concatBytes(
+    addressEncoder.encode(scope.accountId),
+    encodeBigEndian(scope.epoch, 8),
+  );
+}
+
+/** The encapsulation context of the entry of `signer` in a record. */
+export function encodeEntryContext(
+  scope: EncryptionScope,
+  signer: Address,
+): Uint8Array {
+  return encodeLabelledFields(
+    ENTRY_CONTEXT_LABEL,
+    encodeEncryptionScope(scope),
+    addressEncoder.encode(signer),
+    Uint8Array.of(scope.kind),
+  );
+}
+
+function aes256GcmEncrypt(
+  key: Uint8Array,
+  nonce: Uint8Array,
   plaintext: Uint8Array,
-  info: Uint8Array,
 ): Uint8Array {
-  const dh = ephemeral.ecdh(recipient);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce, {
+    authTagLength: AES_GCM_TAG_LENGTH,
+  });
+  return concatBytes(
+    cipher.update(plaintext),
+    cipher.final(),
+    cipher.getAuthTag(),
+  );
+}
+
+function aes256GcmDecrypt(
+  key: Uint8Array,
+  nonce: Uint8Array,
+  ciphertextWithTag: Uint8Array,
+): Uint8Array {
+  if (ciphertextWithTag.length < AES_GCM_TAG_LENGTH) {
+    throw new Error("ciphertext is shorter than its authentication tag");
+  }
+  const tagStart = ciphertextWithTag.length - AES_GCM_TAG_LENGTH;
+  const decipher = createDecipheriv("aes-256-gcm", key, nonce, {
+    authTagLength: AES_GCM_TAG_LENGTH,
+  });
+  decipher.setAuthTag(ciphertextWithTag.subarray(tagStart));
   try {
-    return ctrApply(
-      streamKey(dh, ephemeral.publicKey().toBytes(), recipient.toBytes(), info),
-      plaintext,
+    return concatBytes(
+      decipher.update(ciphertextWithTag.subarray(0, tagStart)),
+      decipher.final(),
     );
-  } finally {
-    dh.fill(0);
+  } catch {
+    throw new Error("the ciphertext does not authenticate");
   }
 }
 
-/**
- * Decrypts `ciphertext` sent to `key` under the ephemeral public key in
- * domain `info`. CTR has no authentication: the caller checks the plaintext
- * against the public key it should belong to.
- */
-export function decryptWith(
-  key: SignerViewingKey,
-  ephemeralPublicKey: Bytes33,
-  ciphertext: Uint8Array,
-  info: Uint8Array,
-): Uint8Array {
-  const dh = key.ecdh(X25519PublicKey.fromBytes(ephemeralPublicKey));
+const ZERO_NONCE = new Uint8Array(12);
+
+/** An entry encrypted to a signer: the KEM ciphertext and the encrypted secret. */
+export interface EntryCiphertext {
+  readonly kemCiphertext: Uint8Array;
+  /** The secret's encryption followed by its 16-byte tag. */
+  readonly ciphertext: Uint8Array;
+}
+
+/** Encrypts `plaintext` to the signer's ML-KEM key; `context` binds the entry. */
+export function encryptToSigner(
+  recipientKemPublicKey: MlKemPublicKey,
+  context: Uint8Array,
+  plaintext: Uint8Array,
+): EntryCiphertext {
+  const { kemCiphertext, key: encryptionKey } =
+    recipientKemPublicKey.encapsulate(context);
   try {
-    return ctrApply(
-      streamKey(dh, ephemeralPublicKey, key.publicKey().toBytes(), info),
-      ciphertext,
+    return {
+      kemCiphertext,
+      ciphertext: aes256GcmEncrypt(encryptionKey, ZERO_NONCE, plaintext),
+    };
+  } finally {
+    encryptionKey.fill(0);
+  }
+}
+
+/** Decrypts an entry with the signer's own keypair; throws if it fails to authenticate. */
+export function decryptFromSigner(
+  kemKeypair: MlKemKeypair,
+  context: Uint8Array,
+  entryCiphertext: EntryCiphertext,
+): Uint8Array {
+  const encryptionKey = kemKeypair.decapsulate(
+    entryCiphertext.kemCiphertext,
+    context,
+  );
+  try {
+    return aes256GcmDecrypt(
+      encryptionKey,
+      ZERO_NONCE,
+      entryCiphertext.ciphertext,
     );
   } finally {
-    dh.fill(0);
+    encryptionKey.fill(0);
+  }
+}
+
+function deriveSecretKeyAndNonce(
+  sharedSecret: Uint8Array,
+  salt: Uint8Array,
+  scope: EncryptionScope,
+  index: number,
+): { encryptionKey: Uint8Array; nonce: Uint8Array } {
+  const hkdfInfo = encodeLabelledFields(
+    SECRET_KDF_LABEL,
+    encodeEncryptionScope(scope),
+    Uint8Array.of(scope.kind),
+    encodeBigEndian(BigInt(index), 4),
+  );
+  const derivedKeyMaterial = new Uint8Array(
+    hkdfSync("sha3-512", sharedSecret, salt, hkdfInfo, 44),
+  );
+  const encryptionKey = derivedKeyMaterial.slice(0, 32);
+  const nonce = derivedKeyMaterial.slice(32);
+  derivedKeyMaterial.fill(0);
+  return { encryptionKey, nonce };
+}
+
+/**
+ * Encrypts `plaintext` under the shared viewing `sharedSecret`: the random salt
+ * followed by the ciphertext and tag. `index` is 0 for the nullifier secret and
+ * the position in the old key list for an old viewing secret.
+ */
+export function encryptUnderSharedSecret(
+  sharedSecret: Uint8Array,
+  scope: EncryptionScope,
+  index: number,
+  plaintext: Uint8Array,
+): Uint8Array {
+  const salt = randomFillSync(new Uint8Array(HKDF_SALT_LENGTH));
+  const { encryptionKey, nonce } = deriveSecretKeyAndNonce(
+    sharedSecret,
+    salt,
+    scope,
+    index,
+  );
+  try {
+    return concatBytes(salt, aes256GcmEncrypt(encryptionKey, nonce, plaintext));
+  } finally {
+    encryptionKey.fill(0);
+  }
+}
+
+/** Decrypts what `encryptUnderSharedSecret` wrote; throws if it fails to authenticate. */
+export function decryptUnderSharedSecret(
+  sharedSecret: Uint8Array,
+  scope: EncryptionScope,
+  index: number,
+  ciphertextWithSalt: Uint8Array,
+): Uint8Array {
+  if (ciphertextWithSalt.length < HKDF_SALT_LENGTH + AES_GCM_TAG_LENGTH) {
+    throw new Error("ciphertext is shorter than its salt and tag");
+  }
+  const { encryptionKey, nonce } = deriveSecretKeyAndNonce(
+    sharedSecret,
+    ciphertextWithSalt.subarray(0, HKDF_SALT_LENGTH),
+    scope,
+    index,
+  );
+  try {
+    return aes256GcmDecrypt(
+      encryptionKey,
+      nonce,
+      ciphertextWithSalt.subarray(HKDF_SALT_LENGTH),
+    );
+  } finally {
+    encryptionKey.fill(0);
   }
 }

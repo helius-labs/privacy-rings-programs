@@ -25,11 +25,11 @@ export async function fetchPublishedKeyRecord(
   client: SprClient,
   vault: Address,
 ): Promise<KeyRecordPublication | undefined> {
-  const published = await fetchPublishedRecord(client.solanaRpc, vault);
-  if (published === undefined) return undefined;
+  const publishedRecord = await fetchPublishedRecord(client.solanaRpc, vault);
+  if (publishedRecord === undefined) return undefined;
   return {
-    address: published.address,
-    record: decodeKeyRecord(published.bytes),
+    address: publishedRecord.address,
+    record: decodeKeyRecord(publishedRecord.bytes),
   };
 }
 
@@ -41,13 +41,14 @@ export async function fetchPublishedKeyRecord(
  */
 export function prepareKeyRecordUpload(
   input: Readonly<{
-    owner: Address;
+    vault: Address;
     payer: TransactionSigner;
     record: KeyRecord;
   }>,
 ): Promise<RecordUpload> {
   return prepareRecordUpload({
-    ...input,
+    owner: input.vault,
+    payer: input.payer,
     bytes: encodeKeyRecord(input.record),
   });
 }

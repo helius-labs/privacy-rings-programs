@@ -5,7 +5,7 @@
  *   the record bytes. A payer creates it, writes it in chunks and finally
  *   hands its authority to the owner, which freezes the bytes.
  * - The owner's pointer is a second Record account at
- *   `createWithSeed(owner, POINTER_SEED, Record)`, controlled by the owner. It
+ *   `createWithSeed(owner, STORAGE_POINTER_SEED, Record)`, controlled by the owner. It
  *   names the current record and the SHA-256 of its bytes.
  * - Publication is a few instructions the owner signs in one transaction:
  *   write the pointer and close the replaced record, whose rent goes to the
@@ -34,7 +34,7 @@ import {
 } from "@solana/kit";
 import { ByteReader, ByteWriter, bytesEqual } from "../bytes.js";
 import {
-  MAX_RECORD_SIZE,
+  MAX_RECORD_DATA_SIZE,
   RECORD_HEADER_SIZE,
   RECORD_PROGRAM_ADDRESS,
   SYSTEM_PROGRAM_ADDRESS,
@@ -50,23 +50,23 @@ import {
  * compute budget instructions and a separate fee payer.
  */
 export const STORAGE_CHUNK_SIZE = 768;
-/** Seed of the owner's pointer, `createWithSeed(owner, POINTER_SEED, Record)`. */
-export const POINTER_SEED = "key-record-pointer";
+/** Seed of the owner's pointer, `createWithSeed(owner, STORAGE_POINTER_SEED, Record)`. */
+export const STORAGE_POINTER_SEED = "key-record-pointer";
 /** `SKRPTR02`, current record, data hash. */
-export const POINTER_DATA_SIZE = 8 + 32 + 32;
+export const STORAGE_POINTER_DATA_SIZE = 8 + 32 + 32;
 
-const SYSTEM_CREATE_ACCOUNT = 0;
-const SYSTEM_TRANSFER = 2;
-const SYSTEM_ALLOCATE_WITH_SEED = 9;
-const SYSTEM_ASSIGN_WITH_SEED = 10;
+const SYSTEM_CREATE_ACCOUNT_DISCRIMINATOR = 0;
+const SYSTEM_TRANSFER_DISCRIMINATOR = 2;
+const SYSTEM_ALLOCATE_WITH_SEED_DISCRIMINATOR = 9;
+const SYSTEM_ASSIGN_WITH_SEED_DISCRIMINATOR = 10;
 const addressEncoder = getAddressEncoder();
 const addressDecoder = getAddressDecoder();
-const utf8 = new TextEncoder();
-const POINTER_MAGIC = utf8.encode("SKRPTR02");
+const utf8Encoder = new TextEncoder();
+const STORAGE_POINTER_MAGIC = utf8Encoder.encode("SKRPTR02");
 
 /** What the owner's pointer says about its current record. */
 export interface StoragePointer {
-  readonly current: Address;
+  readonly currentRecordAddress: Address;
   /** SHA-256 of the current record's bytes. */
   readonly dataHash: Uint8Array;
 }
@@ -104,7 +104,7 @@ export function storagePointerAddress(owner: Address): Promise<Address> {
   return createAddressWithSeed({
     baseAddress: owner,
     programAddress: RECORD_PROGRAM_ADDRESS,
-    seed: POINTER_SEED,
+    seed: STORAGE_POINTER_SEED,
   });
 }
 
@@ -115,62 +115,73 @@ export function storageDataHash(bytes: Uint8Array): Uint8Array {
 
 export function encodeStoragePointer(pointer: StoragePointer): Uint8Array {
   return new ByteWriter()
-    .bytes(POINTER_MAGIC)
-    .bytes(addressEncoder.encode(pointer.current))
+    .bytes(STORAGE_POINTER_MAGIC)
+    .bytes(addressEncoder.encode(pointer.currentRecordAddress))
     .bytes(pointer.dataHash)
     .finish();
 }
 
-export function decodeStoragePointer(data: Uint8Array): StoragePointer {
-  const reader = new ByteReader(data, "storage pointer");
-  if (!bytesEqual(reader.bytes(8, "magic"), POINTER_MAGIC)) {
+export function decodeStoragePointer(bytes: Uint8Array): StoragePointer {
+  const reader = new ByteReader(bytes, "storage pointer");
+  if (!bytesEqual(reader.bytes(8, "magic"), STORAGE_POINTER_MAGIC)) {
     throw new Error("not a storage pointer");
   }
-  const current = addressDecoder.decode(reader.bytes(32, "current record"));
+  const currentRecordAddress = addressDecoder.decode(
+    reader.bytes(32, "current record"),
+  );
   const dataHash = reader.bytes(32, "data hash");
   reader.end();
-  return { current, dataHash };
+  return { currentRecordAddress, dataHash };
 }
 
 /** Reads at `confirmed`, so a record published in a confirmed transaction is visible. */
 function fetchAccount(
   rpc: StorageRpc,
-  account: Address,
+  accountAddress: Address,
 ): Promise<MaybeEncodedAccount> {
-  return fetchEncodedAccount(rpc, account, { commitment: "confirmed" });
+  return fetchEncodedAccount(rpc, accountAddress, { commitment: "confirmed" });
 }
 
 /** A Record account whose authority is `authority`, or an error. */
 async function fetchRecordData(
   rpc: StorageRpc,
-  account: Address,
+  recordAddress: Address,
   authority: Address,
   label: string,
 ): Promise<Uint8Array> {
-  const fetched = await fetchAccount(rpc, account);
-  if (!fetched.exists || fetched.programAddress !== RECORD_PROGRAM_ADDRESS) {
+  const recordAccount = await fetchAccount(rpc, recordAddress);
+  if (
+    !recordAccount.exists ||
+    recordAccount.programAddress !== RECORD_PROGRAM_ADDRESS
+  ) {
     throw new Error(`missing ${label} or not a Record account`);
   }
-  const decoded = decodeRecordAccount(fetched.data);
-  if (decoded.authority !== authority) {
+  const decodedRecord = decodeRecordAccount(recordAccount.data);
+  if (decodedRecord.authority !== authority) {
     throw new Error(`${label} is not controlled by ${authority}`);
   }
-  return decoded.data;
+  return decodedRecord.data;
 }
 
 export async function fetchStoragePointer(
   rpc: StorageRpc,
   owner: Address,
 ): Promise<StoragePointer | undefined> {
-  const account = await fetchAccount(rpc, await storagePointerAddress(owner));
-  if (!account.exists || account.programAddress !== RECORD_PROGRAM_ADDRESS) {
+  const pointerAccount = await fetchAccount(
+    rpc,
+    await storagePointerAddress(owner),
+  );
+  if (
+    !pointerAccount.exists ||
+    pointerAccount.programAddress !== RECORD_PROGRAM_ADDRESS
+  ) {
     return undefined;
   }
-  const decoded = decodeRecordAccount(account.data);
-  if (decoded.authority !== owner) {
+  const decodedPointerAccount = decodeRecordAccount(pointerAccount.data);
+  if (decodedPointerAccount.authority !== owner) {
     throw new Error(`storage pointer is not controlled by ${owner}`);
   }
-  return decodeStoragePointer(decoded.data);
+  return decodeStoragePointer(decodedPointerAccount.data);
 }
 
 /**
@@ -184,29 +195,36 @@ export async function fetchPublishedRecord(
 ): Promise<PublishedRecord | undefined> {
   const pointer = await fetchStoragePointer(rpc, owner);
   if (pointer === undefined) return undefined;
-  const bytes = await fetchRecordData(
+  const recordBytes = await fetchRecordData(
     rpc,
-    pointer.current,
+    pointer.currentRecordAddress,
     owner,
     "current record",
   );
-  if (!bytesEqual(storageDataHash(bytes), pointer.dataHash)) {
+  if (!bytesEqual(storageDataHash(recordBytes), pointer.dataHash)) {
     throw new Error("the current record does not match its pointer's hash");
   }
-  return { address: pointer.current, bytes };
+  return { address: pointer.currentRecordAddress, bytes: recordBytes };
 }
 
 function systemInstruction(
   accounts: readonly AccountMeta[],
-  data: Uint8Array,
+  instructionData: Uint8Array,
 ): Instruction {
-  return { programAddress: SYSTEM_PROGRAM_ADDRESS, accounts, data };
+  return {
+    programAddress: SYSTEM_PROGRAM_ADDRESS,
+    accounts,
+    data: instructionData,
+  };
 }
 
 /** bincode `String`: u64 length, then UTF-8 bytes. */
-function seedBytes(seed: string): Uint8Array {
-  const bytes = utf8.encode(seed);
-  return new ByteWriter().u64(BigInt(bytes.length)).bytes(bytes).finish();
+function encodeSeedBytes(seed: string): Uint8Array {
+  const utf8Bytes = utf8Encoder.encode(seed);
+  return new ByteWriter()
+    .u64(BigInt(utf8Bytes.length))
+    .bytes(utf8Bytes)
+    .finish();
 }
 
 /**
@@ -222,43 +240,46 @@ export async function prepareRecordUpload(
     bytes: Uint8Array;
   }>,
 ): Promise<RecordUpload> {
-  if (input.bytes.length === 0 || input.bytes.length > MAX_RECORD_SIZE) {
+  if (input.bytes.length === 0 || input.bytes.length > MAX_RECORD_DATA_SIZE) {
     throw new Error(
       "record length must be between 1 byte and the account limit",
     );
   }
-  const record = await generateKeyPairSigner();
-  const payer = {
+  const recordKeypairSigner = await generateKeyPairSigner();
+  const payerMeta = {
     address: input.payer.address,
     role: AccountRole.WRITABLE_SIGNER,
     signer: input.payer,
   } satisfies AccountSignerMeta;
   // The payer is the record's authority until the last transaction.
-  const authority = {
+  const uploadAuthorityMeta = {
     address: input.payer.address,
     role: AccountRole.READONLY_SIGNER,
     signer: input.payer,
   } satisfies AccountSignerMeta;
-  const space = RECORD_HEADER_SIZE + input.bytes.length;
+  const recordAccountSpace = RECORD_HEADER_SIZE + input.bytes.length;
   const transactions: Instruction[][] = [
     [
       systemInstruction(
         [
-          payer,
+          payerMeta,
           {
-            address: record.address,
+            address: recordKeypairSigner.address,
             role: AccountRole.WRITABLE_SIGNER,
-            signer: record,
+            signer: recordKeypairSigner,
           } satisfies AccountSignerMeta,
         ],
         new ByteWriter()
-          .u32(SYSTEM_CREATE_ACCOUNT)
-          .u64(rentExemptLamports(space))
-          .u64(BigInt(space))
+          .u32(SYSTEM_CREATE_ACCOUNT_DISCRIMINATOR)
+          .u64(rentExemptLamports(recordAccountSpace))
+          .u64(BigInt(recordAccountSpace))
           .bytes(addressEncoder.encode(RECORD_PROGRAM_ADDRESS))
           .finish(),
       ),
-      recordInitializeInstruction(record.address, input.payer.address),
+      recordInitializeInstruction(
+        recordKeypairSigner.address,
+        input.payer.address,
+      ),
     ],
   ];
   for (
@@ -268,40 +289,54 @@ export async function prepareRecordUpload(
   ) {
     const chunk = input.bytes.subarray(offset, offset + STORAGE_CHUNK_SIZE);
     transactions.push([
-      recordWriteInstruction(record.address, authority, offset, chunk),
+      recordWriteInstruction(
+        recordKeypairSigner.address,
+        uploadAuthorityMeta,
+        offset,
+        chunk,
+      ),
     ]);
   }
   // Handing the authority to the owner freezes the bytes for approval.
   transactions
     .at(-1)
     ?.push(
-      recordSetAuthorityInstruction(record.address, authority, input.owner),
+      recordSetAuthorityInstruction(
+        recordKeypairSigner.address,
+        uploadAuthorityMeta,
+        input.owner,
+      ),
     );
   return {
-    address: record.address,
+    address: recordKeypairSigner.address,
     transactions,
     closeInstruction: recordCloseInstruction(
-      record.address,
-      authority,
+      recordKeypairSigner.address,
+      uploadAuthorityMeta,
       input.payer.address,
     ),
   };
 }
 
 /**
- * Throws unless `upload` is complete, frozen under `owner` and holds exactly
- * `bytes`. Approvers run this before co-signing a publication: once the owner
- * is the authority only the owner can change the bytes, so what they checked
- * is what gets published.
+ * Throws unless `uploadAddress` is complete, frozen under `owner` and holds
+ * exactly `expectedBytes`. Approvers run this before co-signing a publication:
+ * once the owner is the authority only the owner can change the bytes, so what
+ * they checked is what gets published.
  */
 export async function checkUploadedRecord(
   rpc: StorageRpc,
   owner: Address,
-  upload: Address,
-  bytes: Uint8Array,
+  uploadAddress: Address,
+  expectedBytes: Uint8Array,
 ): Promise<void> {
-  const uploaded = await fetchRecordData(rpc, upload, owner, "uploaded record");
-  if (!bytesEqual(uploaded, bytes)) {
+  const uploadedBytes = await fetchRecordData(
+    rpc,
+    uploadAddress,
+    owner,
+    "uploaded record",
+  );
+  if (!bytesEqual(uploadedBytes, expectedBytes)) {
     throw new Error("the uploaded record does not hold the approved bytes");
   }
 }
@@ -309,116 +344,137 @@ export async function checkUploadedRecord(
 /**
  * The owner's publication of an uploaded record: the instructions it signs in
  * one transaction. The first publication creates the pointer; a replacement
- * rewrites it and closes `predecessor`, the record it replaces, whose rent
- * goes to the owner. The pointer records the hash of `bytes`, so readers
- * reject anything else; approvers run `checkUploadedRecord` first.
+ * rewrites it and closes `predecessorAddress`, the record it replaces, whose
+ * rent goes to the owner. The pointer records the hash of `recordBytes`, so
+ * readers reject anything else; approvers run `checkUploadedRecord` first.
  *
  * The instructions depend only on the input, so an approver can build them
  * again and compare them with what it is asked to sign. The Record program
  * rejects the transaction unless the upload is frozen under the owner. A
  * first publication fails if the pointer exists, and a replacement fails if
- * `predecessor` is no longer a record of the owner, which stops a stale or
- * repeated publication.
+ * `predecessorAddress` is no longer a record of the owner, which stops a stale
+ * or repeated publication.
  */
 export async function publishRecordInstructions(
   input: Readonly<{
     owner: Address;
     /** The uploaded record account to publish. */
-    upload: Address;
+    uploadAddress: Address;
     /** The current published record, undefined for the first publication. */
-    predecessor: Address | undefined;
-    bytes: Uint8Array;
+    predecessorAddress: Address | undefined;
+    recordBytes: Uint8Array;
   }>,
 ): Promise<Instruction[]> {
-  const { owner, upload, predecessor, bytes } = input;
-  if (predecessor === upload) {
+  const { owner, uploadAddress, predecessorAddress, recordBytes } = input;
+  if (predecessorAddress === uploadAddress) {
     throw new Error("cannot replace a record with itself");
   }
-  const ownerSigner = { address: owner, role: AccountRole.READONLY_SIGNER };
-  const pointer = await storagePointerAddress(owner);
-  const pointerData = encodeStoragePointer({
-    current: upload,
-    dataHash: storageDataHash(bytes),
+  const ownerSignerMeta = {
+    address: owner,
+    role: AccountRole.READONLY_SIGNER,
+  };
+  const pointerAddress = await storagePointerAddress(owner);
+  const encodedPointer = encodeStoragePointer({
+    currentRecordAddress: uploadAddress,
+    dataHash: storageDataHash(recordBytes),
   });
   // Setting the upload's authority to the owner it must already have changes
   // nothing, but the Record program rejects it unless the upload exists, is
   // initialized and is controlled by the owner. A publication therefore
   // cannot name a missing record or one its payer can still rewrite or close.
-  const frozenCheck = recordSetAuthorityInstruction(upload, ownerSigner, owner);
-  if (predecessor !== undefined) {
+  const frozenCheckInstruction = recordSetAuthorityInstruction(
+    uploadAddress,
+    ownerSignerMeta,
+    owner,
+  );
+  if (predecessorAddress !== undefined) {
     return [
-      frozenCheck,
-      recordWriteInstruction(pointer, ownerSigner, 0, pointerData),
-      recordCloseInstruction(predecessor, ownerSigner, owner),
+      frozenCheckInstruction,
+      recordWriteInstruction(
+        pointerAddress,
+        ownerSignerMeta,
+        0,
+        encodedPointer,
+      ),
+      recordCloseInstruction(predecessorAddress, ownerSignerMeta, owner),
     ];
   }
   // Transfer, allocate and assign instead of create, so lamports someone sent
   // to the pointer address cannot block the first publication. The transfer
   // is the full rent: reading the pointer's balance first would make the
   // instructions depend on an RPC read. Allocate fails if the pointer exists.
-  const space = RECORD_HEADER_SIZE + POINTER_DATA_SIZE;
-  const fundingOwner = { address: owner, role: AccountRole.WRITABLE_SIGNER };
-  const seeded = [
-    { address: pointer, role: AccountRole.WRITABLE },
-    ownerSigner,
+  const pointerAccountSpace = RECORD_HEADER_SIZE + STORAGE_POINTER_DATA_SIZE;
+  const fundingOwnerMeta = {
+    address: owner,
+    role: AccountRole.WRITABLE_SIGNER,
+  };
+  const seededPointerAccounts = [
+    { address: pointerAddress, role: AccountRole.WRITABLE },
+    ownerSignerMeta,
   ];
-  const seed = seedBytes(POINTER_SEED);
+  const encodedSeed = encodeSeedBytes(STORAGE_POINTER_SEED);
   const ownerBytes = addressEncoder.encode(owner);
-  const programBytes = addressEncoder.encode(RECORD_PROGRAM_ADDRESS);
+  const recordProgramBytes = addressEncoder.encode(RECORD_PROGRAM_ADDRESS);
   return [
     systemInstruction(
-      [fundingOwner, { address: pointer, role: AccountRole.WRITABLE }],
+      [
+        fundingOwnerMeta,
+        { address: pointerAddress, role: AccountRole.WRITABLE },
+      ],
       new ByteWriter()
-        .u32(SYSTEM_TRANSFER)
-        .u64(rentExemptLamports(space))
+        .u32(SYSTEM_TRANSFER_DISCRIMINATOR)
+        .u64(rentExemptLamports(pointerAccountSpace))
         .finish(),
     ),
     systemInstruction(
-      seeded,
+      seededPointerAccounts,
       new ByteWriter()
-        .u32(SYSTEM_ALLOCATE_WITH_SEED)
+        .u32(SYSTEM_ALLOCATE_WITH_SEED_DISCRIMINATOR)
         .bytes(ownerBytes)
-        .bytes(seed)
-        .u64(BigInt(space))
-        .bytes(programBytes)
+        .bytes(encodedSeed)
+        .u64(BigInt(pointerAccountSpace))
+        .bytes(recordProgramBytes)
         .finish(),
     ),
     systemInstruction(
-      seeded,
+      seededPointerAccounts,
       new ByteWriter()
-        .u32(SYSTEM_ASSIGN_WITH_SEED)
+        .u32(SYSTEM_ASSIGN_WITH_SEED_DISCRIMINATOR)
         .bytes(ownerBytes)
-        .bytes(seed)
-        .bytes(programBytes)
+        .bytes(encodedSeed)
+        .bytes(recordProgramBytes)
         .finish(),
     ),
-    recordInitializeInstruction(pointer, owner),
-    frozenCheck,
-    recordWriteInstruction(pointer, ownerSigner, 0, pointerData),
+    recordInitializeInstruction(pointerAddress, owner),
+    frozenCheckInstruction,
+    recordWriteInstruction(pointerAddress, ownerSignerMeta, 0, encodedPointer),
   ];
 }
 
 /**
- * The owner's removal of its published record: closes `current`, the record
- * its pointer names, and the pointer itself. Both rents go to the owner. The
- * Record program rejects the transaction unless the owner is the authority
- * of both accounts. Afterwards the owner has no published record, and a first
- * publication can create the pointer again.
+ * The owner's removal of its published record: closes `currentRecordAddress`,
+ * the record its pointer names, and the pointer itself. Both rents go to the
+ * owner. The Record program rejects the transaction unless the owner is the
+ * authority of both accounts. Afterwards the owner has no published record,
+ * and a first publication can create the pointer again.
  */
 export async function removeRecordInstructions(
   input: Readonly<{
     owner: Address;
     /** The current published record, as `fetchPublishedRecord` returns it. */
-    current: Address;
+    currentRecordAddress: Address;
   }>,
 ): Promise<Instruction[]> {
-  const { owner, current } = input;
-  const ownerSigner = { address: owner, role: AccountRole.READONLY_SIGNER };
+  const { owner, currentRecordAddress } = input;
+  const ownerSignerMeta = {
+    address: owner,
+    role: AccountRole.READONLY_SIGNER,
+  };
   return [
-    recordCloseInstruction(current, ownerSigner, owner),
+    recordCloseInstruction(currentRecordAddress, ownerSignerMeta, owner),
     recordCloseInstruction(
       await storagePointerAddress(owner),
-      ownerSigner,
+      ownerSignerMeta,
       owner,
     ),
   ];

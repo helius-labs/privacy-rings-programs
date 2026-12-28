@@ -12,7 +12,6 @@
   "include": [
     "*.ts",
     "smart-account/*.ts",
-    "swig/*.ts",
     "helpers/**/*.ts",
     "test/**/*.ts"
   ]

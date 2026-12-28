@@ -8,17 +8,25 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 
 import type { SprClient } from "@heliuslabs/spr/client";
-import { ShieldedKeypair, initializePoseidon } from "@heliuslabs/spr/keypair";
+import {
+  ShieldedKeypair,
+  bytes33,
+  initializePoseidon,
+} from "@heliuslabs/spr/keypair";
 
 import {
   createKeyRecordInstructions,
   updateKeyRecordInstructions,
 } from "../../src/core/publish.js";
-import { memberFromKeypair, type Member } from "../../src/core/member.js";
-import { recoverRecordKeys } from "../../src/core/recover.js";
-import { createKeyRecord, rotatedKeyRecord } from "../../src/core/rotate.js";
 import {
-  registerVaultKeysInstruction,
+  memberFromShieldedKeypair,
+  memberToKeyRecipient,
+  type Member,
+} from "../../src/core/member.js";
+import { recoverVaultSecrets } from "../../src/core/recover.js";
+import { createKeyRecord, rotateKeyRecord } from "../../src/core/rotate.js";
+import {
+  registerKeysInstruction,
   updateKeysInstruction,
 } from "../../src/registry.js";
 import {
@@ -35,18 +43,11 @@ import { Chain } from "../chain.js";
 /** Logged by the Record program for `RecordError::IncorrectAuthority`. */
 const INCORRECT_AUTHORITY_LOG = /Incorrect record authority provided/;
 
-function newMember(): Member {
-  return memberFromKeypair(ShieldedKeypair.generate());
+function createMember(): Member {
+  return memberFromShieldedKeypair(ShieldedKeypair.generate());
 }
 
-function recipient(member: Member) {
-  return {
-    key: member.signer.address,
-    viewingPublicKey: member.keypair.viewingPublicKey(),
-  };
-}
-
-function client(chain: Chain): SprClient {
+function createSprClient(chain: Chain): SprClient {
   return { solanaRpc: chain.rpc } as unknown as SprClient;
 }
 
@@ -57,90 +58,104 @@ describe("key record publication", () => {
 
   it("creates record 0, updates it and removes it", async () => {
     const chain = new Chain();
-    const [vault, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
-    const [alice, bob, carol] = [newMember(), newMember(), newMember()];
+    const [vault, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
+    const [alice, bob, carol] = [
+      createMember(),
+      createMember(),
+      createMember(),
+    ];
 
     // Create: record 0 for Alice and Bob.
-    const first = createKeyRecord({
+    const firstRecord = createKeyRecord({
       accountId: vault.address,
-      recipients: [recipient(alice), recipient(bob)],
+      recipients: [memberToKeyRecipient(alice), memberToKeyRecipient(bob)],
     });
-    assert.equal(first.epoch, 0n);
+    assert.equal(firstRecord.epoch, 0n);
     const firstUpload = await prepareKeyRecordUpload({
-      owner: vault.address,
+      vault: vault.address,
       payer,
-      record: first,
+      record: firstRecord,
     });
-    await chain.upload(payer, firstUpload);
+    await chain.sendRecordUpload(payer, firstUpload);
     const [register, ...publishFirst] = await createKeyRecordInstructions({
       vault: vault.address,
-      record: first,
-      upload: firstUpload.address,
+      record: firstRecord,
+      uploadAddress: firstUpload.address,
     });
     assert.deepEqual(
       register,
-      await registerVaultKeysInstruction(vault.address, first),
+      await registerKeysInstruction(vault.address, firstRecord),
     );
     await chain.send(payer, publishFirst, [vault]);
     assert.deepEqual(
-      await fetchPublishedKeyRecord(client(chain), vault.address),
+      await fetchPublishedKeyRecord(createSprClient(chain), vault.address),
       {
         address: firstUpload.address,
-        record: first,
+        record: firstRecord,
       },
     );
 
     // Update: Alice replaces Bob with Carol.
-    const second = rotatedKeyRecord({
+    const secondRecord = rotateKeyRecord({
       accountId: vault.address,
-      record: first,
+      previousRecord: firstRecord,
       rotator: alice,
-      recipients: [recipient(alice), recipient(carol)],
+      recipients: [memberToKeyRecipient(alice), memberToKeyRecipient(carol)],
     });
-    assert.equal(second.epoch, 1n);
+    assert.equal(secondRecord.epoch, 1n);
     const secondUpload = await prepareKeyRecordUpload({
-      owner: vault.address,
+      vault: vault.address,
       payer,
-      record: second,
+      record: secondRecord,
     });
-    await chain.upload(payer, secondUpload);
+    await chain.sendRecordUpload(payer, secondUpload);
     const [updateKeys, ...publishSecond] = await updateKeyRecordInstructions({
       vault: vault.address,
-      record: second,
-      upload: secondUpload.address,
-      predecessor: firstUpload.address,
+      record: secondRecord,
+      uploadAddress: secondUpload.address,
+      predecessorAddress: firstUpload.address,
     });
     assert.deepEqual(
       updateKeys,
-      await updateKeysInstruction(vault.address, second.sharedViewingPublicKey),
+      await updateKeysInstruction(
+        vault.address,
+        bytes33(secondRecord.sharedViewingPublicKey),
+      ),
     );
     await chain.send(payer, publishSecond, [vault]);
     assert.deepEqual(
-      await fetchPublishedKeyRecord(client(chain), vault.address),
+      await fetchPublishedKeyRecord(createSprClient(chain), vault.address),
       {
         address: secondUpload.address,
-        record: second,
+        record: secondRecord,
       },
     );
     assert.equal(chain.exists(firstUpload.address), false);
     // Carol recovers the current viewing key and the one before she joined.
-    assert.equal(recoverRecordKeys(second, carol).viewingKeys.length, 2);
+    assert.equal(
+      recoverVaultSecrets(secondRecord, carol).viewingKeys.length,
+      2,
+    );
 
     // Remove: both accounts close and their rent goes to the vault.
-    const pointer = await storagePointerAddress(vault.address);
-    const rent = chain.balance(secondUpload.address) + chain.balance(pointer);
-    const before = chain.balance(vault.address);
+    const pointerAddress = await storagePointerAddress(vault.address);
+    const rent =
+      chain.balance(secondUpload.address) + chain.balance(pointerAddress);
+    const vaultBalanceBefore = chain.balance(vault.address);
     await chain.send(
       payer,
       await removeRecordInstructions({
         owner: vault.address,
-        current: secondUpload.address,
+        currentRecordAddress: secondUpload.address,
       }),
       [vault],
     );
-    assert.equal(chain.balance(vault.address), before + rent);
+    assert.equal(chain.balance(vault.address), vaultBalanceBefore + rent);
     assert.equal(chain.exists(secondUpload.address), false);
-    assert.equal(chain.exists(pointer), false);
+    assert.equal(chain.exists(pointerAddress), false);
     assert.equal(
       await fetchPublishedRecord(chain.rpc, vault.address),
       undefined,
@@ -149,23 +164,26 @@ describe("key record publication", () => {
 
   it("publishes a first record again after a removal", async () => {
     const chain = new Chain();
-    const [vault, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
-    const alice = newMember();
+    const [vault, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
+    const alice = createMember();
     const record = createKeyRecord({
       accountId: vault.address,
-      recipients: [recipient(alice)],
+      recipients: [memberToKeyRecipient(alice)],
     });
     for (const round of [1, 2]) {
       const upload = await prepareKeyRecordUpload({
-        owner: vault.address,
+        vault: vault.address,
         payer,
         record,
       });
-      await chain.upload(payer, upload);
+      await chain.sendRecordUpload(payer, upload);
       const [, ...publish] = await createKeyRecordInstructions({
         vault: vault.address,
         record,
-        upload: upload.address,
+        uploadAddress: upload.address,
       });
       await chain.send(payer, publish, [vault]);
       assert.equal(
@@ -177,7 +195,7 @@ describe("key record publication", () => {
         payer,
         await removeRecordInstructions({
           owner: vault.address,
-          current: upload.address,
+          currentRecordAddress: upload.address,
         }),
         [vault],
       );
@@ -186,38 +204,45 @@ describe("key record publication", () => {
 
   it("does not remove a record the vault does not control", async () => {
     const chain = new Chain();
-    const [vault, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
-    const alice = newMember();
+    const [vault, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
+    const alice = createMember();
     const record = createKeyRecord({
       accountId: vault.address,
-      recipients: [recipient(alice)],
+      recipients: [memberToKeyRecipient(alice)],
     });
     const upload = await prepareKeyRecordUpload({
-      owner: vault.address,
+      vault: vault.address,
       payer,
       record,
     });
-    await chain.upload(payer, upload);
+    await chain.sendRecordUpload(payer, upload);
     const [, ...publish] = await createKeyRecordInstructions({
       vault: vault.address,
       record,
-      upload: upload.address,
+      uploadAddress: upload.address,
     });
     await chain.send(payer, publish, [vault]);
 
     // An upload whose last transaction was not sent: the payer controls it.
-    const unfrozen = await prepareKeyRecordUpload({
-      owner: vault.address,
+    const unfrozenUpload = await prepareKeyRecordUpload({
+      vault: vault.address,
       payer,
       record,
     });
-    await chain.upload(payer, unfrozen, unfrozen.transactions.length - 1);
+    await chain.sendRecordUpload(
+      payer,
+      unfrozenUpload,
+      unfrozenUpload.transactions.length - 1,
+    );
     await assert.rejects(
       chain.send(
         payer,
         await removeRecordInstructions({
           owner: vault.address,
-          current: unfrozen.address,
+          currentRecordAddress: unfrozenUpload.address,
         }),
         [vault],
       ),
@@ -232,23 +257,23 @@ describe("key record publication", () => {
 
   it("refuses to create from a record that is not record 0", async () => {
     const chain = new Chain();
-    const vault = await chain.wallet();
-    const alice = newMember();
-    const first = createKeyRecord({
+    const vault = await chain.createFundedSigner();
+    const alice = createMember();
+    const firstRecord = createKeyRecord({
       accountId: vault.address,
-      recipients: [recipient(alice)],
+      recipients: [memberToKeyRecipient(alice)],
     });
-    const second = rotatedKeyRecord({
+    const secondRecord = rotateKeyRecord({
       accountId: vault.address,
-      record: first,
+      previousRecord: firstRecord,
       rotator: alice,
-      recipients: [recipient(alice)],
+      recipients: [memberToKeyRecipient(alice)],
     });
     await assert.rejects(
       createKeyRecordInstructions({
         vault: vault.address,
-        record: second,
-        upload: vault.address,
+        record: secondRecord,
+        uploadAddress: vault.address,
       }),
       /the first key record is record 0, not 1/,
     );

@@ -30,7 +30,7 @@ export async function checkProposedKeyRecord(
     accountId: Address;
     vault: Address;
     record: KeyRecord;
-    upload: Address;
+    uploadAddress: Address;
   }>,
 ): Promise<KeyRecordPublication | undefined> {
   const { record } = input;
@@ -40,46 +40,63 @@ export async function checkProposedKeyRecord(
   await checkUploadedRecord(
     input.client.solanaRpc,
     input.vault,
-    input.upload,
+    input.uploadAddress,
     encodeKeyRecord(record),
   );
-  const published = await fetchPublishedKeyRecord(input.client, input.vault);
-  checkKeyHistory(record, published?.record);
-  return published;
+  const publishedKeyRecord = await fetchPublishedKeyRecord(
+    input.client,
+    input.vault,
+  );
+  checkKeyHistory(record, publishedKeyRecord?.record);
+  return publishedKeyRecord;
+}
+
+function instructionsEqual(
+  expectedInstruction: Instruction,
+  proposedInstruction: Instruction | undefined,
+): boolean {
+  if (
+    proposedInstruction === undefined ||
+    proposedInstruction.programAddress !== expectedInstruction.programAddress
+  ) {
+    return false;
+  }
+  const expectedAccounts = expectedInstruction.accounts ?? [];
+  const proposedAccounts = proposedInstruction.accounts ?? [];
+  if (expectedAccounts.length !== proposedAccounts.length) return false;
+  const accountsMatch = expectedAccounts.every(
+    (expectedAccount, accountIndex) =>
+      expectedAccount.address === proposedAccounts.at(accountIndex)?.address &&
+      expectedAccount.role === proposedAccounts.at(accountIndex)?.role,
+  );
+  return (
+    accountsMatch &&
+    bytesEqual(
+      expectedInstruction.data ?? new Uint8Array(),
+      proposedInstruction.data ?? new Uint8Array(),
+    )
+  );
 }
 
 /**
- * Throws unless `proposed` holds exactly the `expected` instructions, in
- * order: the same programs, accounts, account roles and data. Both lists are
- * instructions as built. Instructions decompiled from a transaction message
- * have their account roles merged across the transaction and may not match.
+ * Throws unless `proposedInstructions` holds exactly the `expectedInstructions`
+ * instructions, in order: the same programs, accounts, account roles and data.
+ * Both lists are instructions as built. Instructions decompiled from a
+ * transaction message have their account roles merged across the transaction
+ * and may not match.
  */
 export function checkInstructionsMatch(
-  expected: readonly Instruction[],
-  proposed: readonly Instruction[],
+  expectedInstructions: readonly Instruction[],
+  proposedInstructions: readonly Instruction[],
 ): void {
-  if (expected.length !== proposed.length) {
+  if (expectedInstructions.length !== proposedInstructions.length) {
     throw new Error(
-      `expected ${expected.length} instructions, got ${proposed.length}`,
+      `expected ${expectedInstructions.length} instructions, got ${proposedInstructions.length}`,
     );
   }
-  expected.forEach((instruction, index) => {
-    const proposedInstruction = proposed.at(index);
-    const accounts = instruction.accounts ?? [];
-    const proposedAccounts = proposedInstruction?.accounts ?? [];
+  expectedInstructions.forEach((expectedInstruction, index) => {
     if (
-      proposedInstruction === undefined ||
-      proposedInstruction.programAddress !== instruction.programAddress ||
-      proposedAccounts.length !== accounts.length ||
-      accounts.some(
-        (account, position) =>
-          account.address !== proposedAccounts.at(position)?.address ||
-          account.role !== proposedAccounts.at(position)?.role,
-      ) ||
-      !bytesEqual(
-        instruction.data ?? new Uint8Array(),
-        proposedInstruction.data ?? new Uint8Array(),
-      )
+      !instructionsEqual(expectedInstruction, proposedInstructions.at(index))
     ) {
       throw new Error(`instruction ${index} is not the expected instruction`);
     }

@@ -1,11 +1,8 @@
 /** Recover a member's vault secrets from a key record, for any wallet. */
-import {
-  recoverOldViewingKeys,
-  recoverSharedSecrets,
-  type KeyRecord,
-} from "../keyRecord.js";
+import { recoverOldViewingKeys, type KeyRecord } from "../keyRecord.js";
 import {
   destroyVaultSecrets,
+  recoverMemberSharedSecrets,
   type Member,
   type VaultSecrets,
 } from "./member.js";
@@ -17,31 +14,30 @@ import {
  * open UTXOs the vault received before a rotate; the SDK's wallet sync tries
  * every viewing key it holds on each of the vault's outputs.
  */
-export function recoverRecordKeys(
+export function recoverVaultSecrets(
   record: KeyRecord,
   member: Member,
 ): VaultSecrets {
-  const secrets = recoverSharedSecrets(
-    record,
-    member.signer.address,
-    member.keypair,
-  );
-  const viewingKeys = [secrets.viewingKey.clone()];
+  const sharedSecrets = recoverMemberSharedSecrets(record, member);
+  const viewingKeys = [sharedSecrets.viewingKey.clone()];
   try {
     viewingKeys.push(
-      ...recoverOldViewingKeys(record, secrets.viewingKey).reverse(),
+      ...recoverOldViewingKeys(record, sharedSecrets.viewingKey).reverse(),
     );
   } catch (error) {
-    destroyVaultSecrets({ secrets, viewingKeys });
+    destroyVaultSecrets({ sharedSecrets, viewingKeys });
     throw error;
   }
-  return { record, secrets, viewingKeys };
+  return { record, sharedSecrets, viewingKeys };
 }
 
 /**
- * Checks that `member`'s entry in `record` opens to keys matching the record,
+ * Checks that `member`'s entry in `record` decrypts to keys matching the record,
  * including every old viewing key.
  */
-export function checkEntryOpens(record: KeyRecord, member: Member): void {
-  destroyVaultSecrets(recoverRecordKeys(record, member));
+export function checkMemberEntryDecrypts(
+  record: KeyRecord,
+  member: Member,
+): void {
+  destroyVaultSecrets(recoverVaultSecrets(record, member));
 }

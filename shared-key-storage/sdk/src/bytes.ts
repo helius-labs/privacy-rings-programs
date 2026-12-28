@@ -18,49 +18,49 @@ export class ByteWriter {
     if (!Number.isInteger(value) || value < 0 || value > 0xffff) {
       throw new RangeError(`u16 out of range: ${value}`);
     }
-    const out = new Uint8Array(2);
-    new DataView(out.buffer).setUint16(0, value, true);
-    return this.bytes(out);
+    const encodedBytes = new Uint8Array(2);
+    new DataView(encodedBytes.buffer).setUint16(0, value, true);
+    return this.bytes(encodedBytes);
   }
 
   u32(value: number): this {
     if (!Number.isInteger(value) || value < 0 || value > 0xffff_ffff) {
       throw new RangeError(`u32 out of range: ${value}`);
     }
-    const out = new Uint8Array(4);
-    new DataView(out.buffer).setUint32(0, value, true);
-    return this.bytes(out);
+    const encodedBytes = new Uint8Array(4);
+    new DataView(encodedBytes.buffer).setUint32(0, value, true);
+    return this.bytes(encodedBytes);
   }
 
   u64(value: bigint): this {
     if (value < 0n || value >= 1n << 64n) {
       throw new RangeError(`u64 out of range: ${value}`);
     }
-    const out = new Uint8Array(8);
-    new DataView(out.buffer).setBigUint64(0, value, true);
-    return this.bytes(out);
+    const encodedBytes = new Uint8Array(8);
+    new DataView(encodedBytes.buffer).setBigUint64(0, value, true);
+    return this.bytes(encodedBytes);
   }
 
   u128(value: bigint): this {
     if (value < 0n || value >= 1n << 128n) {
       throw new RangeError(`u128 out of range: ${value}`);
     }
-    const out = new Uint8Array(16);
-    const view = new DataView(out.buffer);
+    const encodedBytes = new Uint8Array(16);
+    const view = new DataView(encodedBytes.buffer);
     view.setBigUint64(0, value & 0xffff_ffff_ffff_ffffn, true);
     view.setBigUint64(8, value >> 64n, true);
-    return this.bytes(out);
+    return this.bytes(encodedBytes);
   }
 
   finish(): Uint8Array {
     const length = this.chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-    const out = new Uint8Array(length);
+    const combinedBytes = new Uint8Array(length);
     let offset = 0;
     for (const chunk of this.chunks) {
-      out.set(chunk, offset);
+      combinedBytes.set(chunk, offset);
       offset += chunk.length;
     }
-    return out;
+    return combinedBytes;
   }
 }
 
@@ -69,18 +69,18 @@ export class ByteReader {
   private offset = 0;
 
   constructor(
-    private readonly data: Uint8Array,
+    private readonly sourceBytes: Uint8Array,
     private readonly label: string,
   ) {}
 
   bytes(length: number, field: string): Uint8Array {
     const end = this.offset + length;
-    if (end > this.data.length) {
+    if (end > this.sourceBytes.length) {
       throw new Error(`${this.label} truncated at ${field}`);
     }
-    const out = this.data.slice(this.offset, end);
+    const slice = this.sourceBytes.slice(this.offset, end);
     this.offset = end;
-    return out;
+    return slice;
   }
 
   u8(field: string): number {
@@ -106,9 +106,9 @@ export class ByteReader {
 
   /** Fails unless every byte was read. */
   end(): void {
-    if (this.offset !== this.data.length) {
+    if (this.offset !== this.sourceBytes.length) {
       throw new Error(
-        `${this.label} has ${this.data.length - this.offset} trailing bytes`,
+        `${this.label} has ${this.sourceBytes.length - this.offset} trailing bytes`,
       );
     }
   }
@@ -120,12 +120,8 @@ export class ByteReader {
 }
 
 export function bytesEqual(
-  a: ArrayLike<number>,
-  b: ArrayLike<number>,
+  left: ArrayLike<number>,
+  right: ArrayLike<number>,
 ): boolean {
-  if (a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index += 1) {
-    if (a[index] !== b[index]) return false;
-  }
-  return true;
+  return Buffer.from(Uint8Array.from(left)).equals(Uint8Array.from(right));
 }

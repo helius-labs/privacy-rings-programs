@@ -14,8 +14,8 @@ importers:
         specifier: workspace:*
         version: link:../sdk
       '@heliuslabs/spr':
-        specifier: 0.9.0-alpha
-        version: 0.9.0-alpha(@solana/kit@8.6.0(typescript@7.0.2))(typescript@7.0.2)
+        specifier: github:helius-labs/privacy-rings#68a448056d6e4f1cfeb10889c7f91369492830cc&path:/sdk-libs/ts
+        version: https://codeload.github.com/helius-labs/privacy-rings/tar.gz/68a448056d6e4f1cfeb10889c7f91369492830cc#path:/sdk-libs/ts(@solana/kit@8.6.0(typescript@7.0.2))(typescript@7.0.2)
       '@solana/kit':
         specifier: ^8.3.0
         version: 8.6.0(typescript@7.0.2)
@@ -28,7 +28,7 @@ importers:
         version: 0.61.0
       tsx:
         specifier: latest
-        version: 4.23.15
+        version: 4.23.16
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -36,8 +36,8 @@ importers:
   sdk:
     devDependencies:
       '@heliuslabs/spr':
-        specifier: 0.9.0-alpha
-        version: 0.9.0-alpha(@solana/kit@8.6.0(typescript@7.0.2))(typescript@7.0.2)
+        specifier: github:helius-labs/privacy-rings#68a448056d6e4f1cfeb10889c7f91369492830cc&path:/sdk-libs/ts
+        version: https://codeload.github.com/helius-labs/privacy-rings/tar.gz/68a448056d6e4f1cfeb10889c7f91369492830cc#path:/sdk-libs/ts(@solana/kit@8.6.0(typescript@7.0.2))(typescript@7.0.2)
       '@solana/kit':
         specifier: ^8.3.0
         version: 8.6.0(typescript@7.0.2)
@@ -52,7 +52,7 @@ importers:
         version: 0.61.0
       tsx:
         specifier: latest
-        version: 4.23.15
+        version: 4.23.16
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -215,8 +215,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@heliuslabs/spr@0.9.0-alpha':
-    resolution: {integrity: sha512-mQVsBnO+Fv/XDlGFAab+ic3Cx0m7nZRd7lRQSNHpR0EhCWZXwPg+2ZLOQkLIzgdum2WFVcWeM0nQqxP098H1Hg==}
+  '@heliuslabs/spr@https://codeload.github.com/helius-labs/privacy-rings/tar.gz/68a448056d6e4f1cfeb10889c7f91369492830cc#path:/sdk-libs/ts':
+    resolution: {gitHosted: true, integrity: sha512-hEDGwVDSAe+4lJkPmzeG+L5Btdo68raU08Xv3gSVgmBY2/XKomFNiAwsllvFNYmq7MOvt7TFM2kfx+DIVbX9kg==, path: /sdk-libs/ts, tarball: https://codeload.github.com/helius-labs/privacy-rings/tar.gz/68a448056d6e4f1cfeb10889c7f91369492830cc}
+    version: 0.10.1-alpha
     engines: {node: ^22.12.0 || >=24}
     peerDependencies:
       '@solana/kit': ^8.3.0
@@ -229,8 +230,9 @@ packages:
     resolution: {integrity: sha512-VZOk0rHC4vPsbW/fIRz7Q2IviSl0+9dRhP9yi/PmkKVKjj4vZDs1ufkN47twBFLZmiw37YFtTqBrxKAI7dlOrg==}
     engines: {node: '>=16.0.0'}
 
-  '@lightprotocol/hasher.rs@0.2.1':
-    resolution: {integrity: sha512-uslXM+t8kIOeQKccS8eJIPhVglnaIrz06AUVYJjeR9RHM/26KFEKK431a5mBxvaAwVhRLM0s9ZFN+C9wKgNAjA==}
+  '@hpke/hybridkem-x-wing@0.7.1':
+    resolution: {integrity: sha512-8BdZnfIagg8MFuShruSbVuj7/ujg63eNaRx/EE8dJzMg1keh2Vm8BPAigEu5Zzskgu9zv001yHYdV7PK8K0+aA==}
+    engines: {node: '>=16.0.0'}
 
   '@noble/ciphers@2.4.0':
     resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
@@ -240,8 +242,20 @@ packages:
     resolution: {integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==}
     engines: {node: '>= 20.19.0'}
 
+  '@noble/curves@2.5.2':
+    resolution: {integrity: sha512-3bU/EFdhd0MOqZOtnbY3LleUMT4ZFoGJxSWo8vZkmDnsxcQ3iUPHJ0F9PV6nQHo3RAaAG9VGy/OJYQUCk93meQ==}
+    engines: {node: '>= 20.19.0'}
+
   '@noble/hashes@2.4.0':
     resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.5.1':
+    resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/post-quantum@0.8.1':
+    resolution: {integrity: sha512-Z0xcFaLfURnLVOv5cr2a++ISaHxYd8a61lJAYjwMYfEWZvhC6tdaacSK5mIuLTnDEjVNq63CHJv9Y4Xm4rDdvg==}
     engines: {node: '>= 20.19.0'}
 
   '@oxfmt/binding-android-arm-eabi@0.61.0':
@@ -1015,6 +1029,10 @@ packages:
   minimalistic-crypto-utils@1.0.1:
     resolution: {integrity: sha512-JIYlbt6g8i5jKfJ3xz7rF0LXmv2TkDxBLUkiBeZ7bAx4GnnNMr8xFpGnOxn6GhTEHx3SjRrZEoU+j04prX1ktg==}
 
+  mlkem@2.7.2:
+    resolution: {integrity: sha512-oXYAlmmosZ2bfe75Hb8zr3Egr3KDH5i0dq3Tlx8bqGwvh4BpGxN1GUFc3zmpl/X+vk4QOh89xmpHbhFrQ+nI3g==}
+    engines: {node: '>=16.0.0'}
+
   node-fetch@2.7.0:
     resolution: {integrity: sha512-c4FRfUm/dbcWZ7U+1Wq0AwCyFL+3nt2bEw05wfxSz+DWpWsitgmSgYmy2dQdWyKC1694ELPqMs/YzUSNozLt8A==}
     engines: {node: 4.x || >=6.0.0}
@@ -1057,8 +1075,8 @@ packages:
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
-  tsx@4.23.15:
-    resolution: {integrity: sha512-Yiex1Ovn8z2xPpOWckIiysV1SSyRMY9BkLF++q0yKiDxCqRhosKfMg3janKkiLBwZ5c/YryloKwGZcrEmtwxKw==}
+  tsx@4.23.16:
+    resolution: {integrity: sha512-AdAQF29QXfohymtFo7DAJVTfkiWrfPNVxlfs0vrS9Sly/FZfPBJRG308k51LNHY6lxPCdjIlxKwCGVY2kyqmKA==}
     engines: {node: '>=18.0.0'}
     hasBin: true
 
@@ -1171,13 +1189,14 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@heliuslabs/spr@0.9.0-alpha(@solana/kit@8.6.0(typescript@7.0.2))(typescript@7.0.2)':
+  '@heliuslabs/spr@https://codeload.github.com/helius-labs/privacy-rings/tar.gz/68a448056d6e4f1cfeb10889c7f91369492830cc#path:/sdk-libs/ts(@solana/kit@8.6.0(typescript@7.0.2))(typescript@7.0.2)':
     dependencies:
       '@hpke/core': 1.10.1
-      '@lightprotocol/hasher.rs': 0.2.1
+      '@hpke/hybridkem-x-wing': 0.7.1
       '@noble/ciphers': 2.4.0
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
+      '@noble/post-quantum': 0.8.1
       '@peculiar/asn1-schema': 2.11.1
       '@peculiar/asn1-x509': 2.11.1
       '@phala/dcap-qvl': 0.6.6
@@ -1197,7 +1216,10 @@ snapshots:
     dependencies:
       '@hpke/common': 1.13.0
 
-  '@lightprotocol/hasher.rs@0.2.1': {}
+  '@hpke/hybridkem-x-wing@0.7.1':
+    dependencies:
+      '@hpke/common': 1.13.0
+      mlkem: 2.7.2
 
   '@noble/ciphers@2.4.0': {}
 
@@ -1205,7 +1227,18 @@ snapshots:
     dependencies:
       '@noble/hashes': 2.4.0
 
+  '@noble/curves@2.5.2':
+    dependencies:
+      '@noble/hashes': 2.5.1
+
   '@noble/hashes@2.4.0': {}
+
+  '@noble/hashes@2.5.1': {}
+
+  '@noble/post-quantum@0.8.1':
+    dependencies:
+      '@noble/curves': 2.5.2
+      '@noble/hashes': 2.5.1
 
   '@oxfmt/binding-android-arm-eabi@0.61.0':
     optional: true
@@ -1989,6 +2022,8 @@ snapshots:
 
   minimalistic-crypto-utils@1.0.1: {}
 
+  mlkem@2.7.2: {}
+
   node-fetch@2.7.0:
     dependencies:
       whatwg-url: 5.0.0
@@ -2031,7 +2066,7 @@ snapshots:
 
   tslib@2.9.1: {}
 
-  tsx@4.23.15:
+  tsx@4.23.16:
     dependencies:
       esbuild: 0.28.2
     optionalDependencies:

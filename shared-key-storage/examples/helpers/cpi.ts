@@ -1,7 +1,6 @@
 /**
- * Shared by the wallet programs that run inner instructions signed by a PDA
- * (Squads `executeTransactionSyncV2`, Swig `SignV2`): both take the inner
- * instructions as one compact payload.
+ * Squads `executeTransactionSyncV2` takes the inner instructions signed by the
+ * vault PDA as one compact payload.
  */
 import {
   AccountRole,

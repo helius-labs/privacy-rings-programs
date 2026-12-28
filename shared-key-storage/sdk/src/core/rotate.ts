@@ -1,18 +1,21 @@
 /** The first key record and the next one of a rotation, for any wallet. */
 import type { Address } from "@solana/kit";
-import { ViewingKey } from "@heliuslabs/spr/keypair";
+import { MlKemPublicKey, ViewingKey } from "@heliuslabs/spr/keypair";
 
 import {
   buildKeyRecord,
   checkKeyHistory,
   generateNullifierKey,
   recoverOldViewingKeys,
-  recoverSharedSecrets,
   type KeyRecipient,
   type KeyRecord,
   type SharedSecrets,
 } from "../keyRecord.js";
-import { destroySecrets, type Member } from "./member.js";
+import {
+  destroySharedSecrets,
+  recoverMemberSharedSecrets,
+  type Member,
+} from "./member.js";
 
 /**
  * Key record 0 for `recipients`: a new shared viewing key and nullifier
@@ -25,7 +28,7 @@ export function createKeyRecord(
     recipients: readonly KeyRecipient[];
   }>,
 ): KeyRecord {
-  const secrets: SharedSecrets = {
+  const sharedSecrets: SharedSecrets = {
     viewingKey: ViewingKey.generate(),
     nullifierKey: generateNullifierKey(),
   };
@@ -33,53 +36,83 @@ export function createKeyRecord(
     return buildKeyRecord({
       accountId: input.accountId,
       epoch: 0n,
-      secrets,
+      secrets: sharedSecrets,
       previousViewingKeys: [],
       recipients: input.recipients,
     });
   } finally {
-    destroySecrets(secrets);
+    destroySharedSecrets(sharedSecrets);
   }
 }
 
 /**
- * The key record after `record` for `recipients`: `rotator` recovers the
- * current secrets, then a new shared viewing key and the unchanged nullifier
- * secret are encrypted to the recipients, with every old viewing key.
+ * The key record after `previousRecord` for `recipients`: `rotator` recovers
+ * the current secrets, then a new shared viewing key and the unchanged
+ * nullifier secret are encrypted to the recipients, with every old viewing key.
  */
-export function rotatedKeyRecord(
+export function rotateKeyRecord(
   input: Readonly<{
     accountId: Address;
-    record: KeyRecord;
+    previousRecord: KeyRecord;
     rotator: Member;
     recipients: readonly KeyRecipient[];
   }>,
 ): KeyRecord {
-  const { record } = input;
-  const secrets = recoverSharedSecrets(
-    record,
-    input.rotator.signer.address,
-    input.rotator.keypair,
+  const { previousRecord } = input;
+  const currentSharedSecrets = recoverMemberSharedSecrets(
+    previousRecord,
+    input.rotator,
   );
-  const newSecrets: SharedSecrets = {
+  const nextSharedSecrets: SharedSecrets = {
     viewingKey: ViewingKey.generate(),
-    nullifierKey: secrets.nullifierKey,
+    nullifierKey: currentSharedSecrets.nullifierKey,
   };
   let previousViewingKeys: ViewingKey[] = [];
   try {
-    previousViewingKeys = recoverOldViewingKeys(record, secrets.viewingKey);
-    const next = buildKeyRecord({
+    previousViewingKeys = recoverOldViewingKeys(
+      previousRecord,
+      currentSharedSecrets.viewingKey,
+    );
+    const rotatedRecord = buildKeyRecord({
       accountId: input.accountId,
-      epoch: record.epoch + 1n,
-      secrets: newSecrets,
-      previousViewingKeys: [...previousViewingKeys, secrets.viewingKey],
+      epoch: previousRecord.epoch + 1n,
+      secrets: nextSharedSecrets,
+      previousViewingKeys: [
+        ...previousViewingKeys,
+        currentSharedSecrets.viewingKey,
+      ],
       recipients: input.recipients,
     });
-    checkKeyHistory(next, record);
-    return next;
+    checkKeyHistory(rotatedRecord, previousRecord);
+    return rotatedRecord;
   } finally {
-    previousViewingKeys.forEach((key) => key.destroy());
-    newSecrets.viewingKey.destroy();
-    destroySecrets(secrets);
+    previousViewingKeys.forEach((viewingKey) => viewingKey.destroy());
+    nextSharedSecrets.viewingKey.destroy();
+    destroySharedSecrets(currentSharedSecrets);
   }
+}
+
+/**
+ * The recipients of `previousRecord`'s signers that stay, with the KEM keys of
+ * their previous entries. `checkKeyHistory` requires a kept signer's KEM key to
+ * be unchanged, so a rotator cannot swap it.
+ */
+export function extractKeptKeyRecipients(
+  previousRecord: KeyRecord,
+  keptSigners: readonly Address[],
+): KeyRecipient[] {
+  return keptSigners.map((signer) => {
+    const entry = previousRecord.entries.find(
+      (candidate) => candidate.signer === signer,
+    );
+    if (entry === undefined) {
+      throw new Error(
+        `kept signer ${signer} has no entry in the previous record`,
+      );
+    }
+    return {
+      signer,
+      kemPublicKey: MlKemPublicKey.fromBytes(entry.kemPublicKey),
+    };
+  });
 }

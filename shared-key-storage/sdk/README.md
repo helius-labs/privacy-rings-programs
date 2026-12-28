@@ -3,24 +3,24 @@
 `@heliuslabs/shared-key-storage` is a Node.js TypeScript SDK for encrypted
 key records stored in SPL Record accounts. It covers four operations:
 
-| Operation | Functions                                                                   |
-| --------- | --------------------------------------------------------------------------- |
-| Create    | `createKeyRecord`, `prepareKeyRecordUpload`, `createKeyRecordInstructions`  |
-| Update    | `rotatedKeyRecord`, `prepareKeyRecordUpload`, `updateKeyRecordInstructions` |
-| Remove    | `removeRecordInstructions`                                                  |
-| Recover   | `fetchCurrentKeyRecord`, `recoverRecordKeys`                                |
+| Operation | Functions                                                                  |
+| --------- | -------------------------------------------------------------------------- |
+| Create    | `createKeyRecord`, `prepareKeyRecordUpload`, `createKeyRecordInstructions` |
+| Update    | `rotateKeyRecord`, `prepareKeyRecordUpload`, `updateKeyRecordInstructions` |
+| Remove    | `removeRecordInstructions`                                                 |
+| Recover   | `fetchCurrentKeyRecord`, `recoverVaultSecrets`                             |
 
 The vault that owns a record is usually a PDA of a wallet program. Create,
 update and remove return the instructions the vault signs; wrap them in the
 wallet program's own instruction. They depend only on their input, so an
 approver can build them again and compare them with what it is asked to sign
-(`checkProposedKeyRecord`, `checkEntryOpens`, `checkInstructionsMatch`).
+(`checkProposedKeyRecord`, `checkMemberEntryDecrypts`, `checkInstructionsMatch`).
 
 An update that changes who can read the key belongs in the same transaction
 as the wallet's signer change; the SDK does not build that part.
 
 The [examples](../examples/) wrap these instructions for Squads smart
-accounts and Swig wallets, and show how to spend from the vault with the
+accounts, and show how to spend from the vault with the
 recovered keys.
 
 Use Node.js 24+. Run `pnpm install` from `shared-key-storage/`, which installs

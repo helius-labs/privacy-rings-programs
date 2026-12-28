@@ -14,8 +14,8 @@ import {
 } from "@solana/kit";
 import { ByteWriter } from "../../src/bytes.js";
 import {
-  POINTER_DATA_SIZE,
   STORAGE_CHUNK_SIZE,
+  STORAGE_POINTER_DATA_SIZE,
   checkUploadedRecord,
   decodeStoragePointer,
   encodeStoragePointer,
@@ -33,9 +33,15 @@ import {
   RECORD_PROGRAM_ADDRESS,
   decodeRecordAccount,
 } from "../../src/record/program.js";
-import { Chain as BaseChain, FEE, recordBytes } from "../chain.js";
+import {
+  Chain as BaseChain,
+  SINGLE_SIGNATURE_FEE_LAMPORTS,
+  recordBytes,
+} from "../chain.js";
 
-const COMPUTE_BUDGET = address("ComputeBudget111111111111111111111111111111");
+const COMPUTE_BUDGET_PROGRAM_ADDRESS = address(
+  "ComputeBudget111111111111111111111111111111",
+);
 /** Logged by the Record program for `RecordError::IncorrectAuthority`. */
 const INCORRECT_AUTHORITY_LOG = /Incorrect record authority provided/;
 
@@ -49,9 +55,9 @@ class Chain extends BaseChain {
   ): Promise<Instruction[]> {
     const instructions = await publishRecordInstructions({
       owner: owner.address,
-      upload: upload.address,
-      predecessor: predecessor?.address,
-      bytes,
+      uploadAddress: upload.address,
+      predecessorAddress: predecessor?.address,
+      recordBytes: bytes,
     });
     await this.send(owner, instructions, [owner]);
     return instructions;
@@ -59,23 +65,23 @@ class Chain extends BaseChain {
 }
 
 /** A copy of `bytes` with the byte at `index` flipped. */
-function flipped(bytes: Uint8Array, index: number): Uint8Array {
-  const value = bytes.at(index);
-  if (value === undefined) throw new Error(`no byte at ${index}`);
+function flipByte(bytes: Uint8Array, index: number): Uint8Array {
+  const originalByte = bytes.at(index);
+  if (originalByte === undefined) throw new Error(`no byte at ${index}`);
   const copy = Uint8Array.from(bytes);
-  copy.set([value ^ 1], index);
+  copy.set([originalByte ^ 1], index);
   return copy;
 }
 
 /** The worst case an upload transaction must fit: compute budget and a separate fee payer. */
-function computeBudget(): Instruction[] {
+function computeBudgetInstructions(): Instruction[] {
   return [
     {
-      programAddress: COMPUTE_BUDGET,
+      programAddress: COMPUTE_BUDGET_PROGRAM_ADDRESS,
       data: new ByteWriter().u8(2).u32(200_000).finish(),
     },
     {
-      programAddress: COMPUTE_BUDGET,
+      programAddress: COMPUTE_BUDGET_PROGRAM_ADDRESS,
       data: new ByteWriter().u8(3).u64(1_000n).finish(),
     },
   ];
@@ -85,9 +91,9 @@ describe("storage on the SPL Record program", () => {
   it("uploads in transactions that fit 1,232 bytes and freezes the record under the owner", async () => {
     const chain = new Chain();
     const [owner, payer, feePayer] = await Promise.all([
-      chain.wallet(),
-      chain.wallet(),
-      chain.wallet(),
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
     ]);
     // Whole chunks, so the last write is full and also hands over authority.
     const bytes = recordBytes(3 * STORAGE_CHUNK_SIZE);
@@ -103,7 +109,7 @@ describe("storage on the SPL Record program", () => {
     );
     for (const instructions of upload.transactions) {
       const size = await chain.send(feePayer, [
-        ...computeBudget(),
+        ...computeBudgetInstructions(),
         ...instructions,
       ]);
       assert.ok(size <= 1232, `upload transaction is ${size} bytes`);
@@ -124,7 +130,10 @@ describe("storage on the SPL Record program", () => {
 
   it("publishes the first record through a pointer the owner controls", async () => {
     const chain = new Chain();
-    const [owner, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
+    const [owner, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
     assert.equal(
       await fetchPublishedRecord(chain.rpc, owner.address),
       undefined,
@@ -135,45 +144,48 @@ describe("storage on the SPL Record program", () => {
       payer,
       bytes,
     });
-    await chain.upload(payer, upload);
+    await chain.sendRecordUpload(payer, upload);
     await chain.publish(owner, upload, undefined, bytes);
     assert.deepEqual(await fetchPublishedRecord(chain.rpc, owner.address), {
       address: upload.address,
       bytes,
     });
-    const pointer = chain.svm.getAccount(
+    const pointerAccount = chain.svm.getAccount(
       await storagePointerAddress(owner.address),
     );
-    assert.ok(pointer.exists);
-    assert.equal(pointer.programAddress, RECORD_PROGRAM_ADDRESS);
-    assert.equal(decodeRecordAccount(pointer.data).authority, owner.address);
+    assert.ok(pointerAccount.exists);
+    assert.equal(pointerAccount.programAddress, RECORD_PROGRAM_ADDRESS);
+    assert.equal(
+      decodeRecordAccount(pointerAccount.data).authority,
+      owner.address,
+    );
   });
 
   it("replaces the record, closes the predecessor and sends its rent to the owner", async () => {
     const chain = new Chain();
-    const [owner, payer, sponsor] = await Promise.all([
-      chain.wallet(),
-      chain.wallet(),
-      chain.wallet(),
+    const [owner, firstPayer, secondPayer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
     ]);
-    const first = recordBytes(900, 1);
+    const firstBytes = recordBytes(900, 1);
     const firstUpload = await prepareRecordUpload({
       owner: owner.address,
-      payer,
-      bytes: first,
+      payer: firstPayer,
+      bytes: firstBytes,
     });
-    await chain.upload(payer, firstUpload);
-    await chain.publish(owner, firstUpload, undefined, first);
+    await chain.sendRecordUpload(firstPayer, firstUpload);
+    await chain.publish(owner, firstUpload, undefined, firstBytes);
     const published = await fetchPublishedRecord(chain.rpc, owner.address);
     assert.ok(published);
 
-    const second = recordBytes(1700, 2);
+    const secondBytes = recordBytes(1700, 2);
     const secondUpload = await prepareRecordUpload({
       owner: owner.address,
-      payer: sponsor,
-      bytes: second,
+      payer: secondPayer,
+      bytes: secondBytes,
     });
-    await chain.upload(sponsor, secondUpload);
+    await chain.sendRecordUpload(secondPayer, secondUpload);
     assert.deepEqual(
       await fetchPublishedRecord(chain.rpc, owner.address),
       published,
@@ -181,25 +193,28 @@ describe("storage on the SPL Record program", () => {
     );
     const firstRent = chain.balance(firstUpload.address);
     const ownerBefore = chain.balance(owner.address);
-    const payerBefore = chain.balance(payer.address);
-    await chain.publish(owner, secondUpload, published, second);
+    const payerBefore = chain.balance(firstPayer.address);
+    await chain.publish(owner, secondUpload, published, secondBytes);
 
     assert.deepEqual(await fetchPublishedRecord(chain.rpc, owner.address), {
       address: secondUpload.address,
-      bytes: second,
+      bytes: secondBytes,
     });
     assert.equal(chain.exists(firstUpload.address), false);
     // The owner paid the transaction fee and received the predecessor's rent;
     // the predecessor's payer got nothing back.
-    assert.equal(chain.balance(owner.address), ownerBefore + firstRent - FEE);
-    assert.equal(chain.balance(payer.address), payerBefore);
+    assert.equal(
+      chain.balance(owner.address),
+      ownerBefore + firstRent - SINGLE_SIGNATURE_FEE_LAMPORTS,
+    );
+    assert.equal(chain.balance(firstPayer.address), payerBefore);
     // Republishing the current record would close what the pointer names.
     await assert.rejects(
       publishRecordInstructions({
         owner: owner.address,
-        upload: secondUpload.address,
-        predecessor: secondUpload.address,
-        bytes: second,
+        uploadAddress: secondUpload.address,
+        predecessorAddress: secondUpload.address,
+        recordBytes: secondBytes,
       }),
       /with itself/,
     );
@@ -215,9 +230,9 @@ describe("storage on the SPL Record program", () => {
     for (const replaced of [undefined, predecessor.address]) {
       const input = {
         owner: owner.address,
-        upload: upload.address,
-        predecessor: replaced,
-        bytes,
+        uploadAddress: upload.address,
+        predecessorAddress: replaced,
+        recordBytes: bytes,
       };
       assert.deepEqual(
         await publishRecordInstructions(input),
@@ -228,7 +243,10 @@ describe("storage on the SPL Record program", () => {
 
   it("cannot publish an upload its payer still controls, or one that does not exist", async () => {
     const chain = new Chain();
-    const [owner, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
+    const [owner, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
     const bytes = recordBytes(1600);
     const upload = await prepareRecordUpload({
       owner: owner.address,
@@ -241,7 +259,7 @@ describe("storage on the SPL Record program", () => {
       /InvalidAccountData/,
     );
     // Everything but the handover: the payer is still the authority.
-    await chain.upload(payer, upload, upload.transactions.length - 1);
+    await chain.sendRecordUpload(payer, upload, upload.transactions.length - 1);
     await assert.rejects(
       chain.publish(owner, upload, undefined, bytes),
       INCORRECT_AUTHORITY_LOG,
@@ -258,7 +276,7 @@ describe("storage on the SPL Record program", () => {
       payer,
       bytes,
     });
-    await chain.upload(payer, first);
+    await chain.sendRecordUpload(payer, first);
     await chain.publish(owner, first, undefined, bytes);
     const published = await fetchPublishedRecord(chain.rpc, owner.address);
     assert.ok(published);
@@ -274,7 +292,10 @@ describe("storage on the SPL Record program", () => {
 
   it("rejects a repeated first publication and a replacement of a closed record", async () => {
     const chain = new Chain();
-    const [owner, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
+    const [owner, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
     const uploads: RecordUpload[] = [];
     const contents = [1, 2, 3].map((seed) => recordBytes(300, seed));
     for (const bytes of contents) {
@@ -283,7 +304,7 @@ describe("storage on the SPL Record program", () => {
         payer,
         bytes,
       });
-      await chain.upload(payer, upload);
+      await chain.sendRecordUpload(payer, upload);
       uploads.push(upload);
     }
     const [first, second, third] = uploads;
@@ -321,48 +342,62 @@ describe("storage on the SPL Record program", () => {
 
   it("lets the payer cancel an upload only before the authority handover", async () => {
     const chain = new Chain();
-    const [owner, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
+    const [owner, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
     const bytes = recordBytes(2000);
-    const pending = await prepareRecordUpload({
+    const pendingUpload = await prepareRecordUpload({
       owner: owner.address,
       payer,
       bytes,
     });
-    await chain.upload(payer, pending, pending.transactions.length - 1);
-    const rent = chain.balance(pending.address);
-    const before = chain.balance(payer.address);
-    await chain.send(payer, [pending.closeInstruction]);
-    assert.equal(chain.exists(pending.address), false);
+    await chain.sendRecordUpload(
+      payer,
+      pendingUpload,
+      pendingUpload.transactions.length - 1,
+    );
+    const rent = chain.balance(pendingUpload.address);
+    const payerBalanceBefore = chain.balance(payer.address);
+    await chain.send(payer, [pendingUpload.closeInstruction]);
+    assert.equal(chain.exists(pendingUpload.address), false);
     // The payer paid the transaction fee and got the rent back.
-    assert.equal(chain.balance(payer.address), before + rent - FEE);
+    assert.equal(
+      chain.balance(payer.address),
+      payerBalanceBefore + rent - SINGLE_SIGNATURE_FEE_LAMPORTS,
+    );
 
-    const frozen = await prepareRecordUpload({
+    const frozenUpload = await prepareRecordUpload({
       owner: owner.address,
       payer,
       bytes,
     });
-    await chain.upload(payer, frozen);
-    await assert.rejects(chain.send(payer, [frozen.closeInstruction]));
-    assert.equal(chain.exists(frozen.address), true);
+    await chain.sendRecordUpload(payer, frozenUpload);
+    await assert.rejects(chain.send(payer, [frozenUpload.closeInstruction]));
+    assert.equal(chain.exists(frozenUpload.address), true);
   });
 
   it("publishes even when someone prefunded the pointer address", async () => {
     const chain = new Chain();
-    const [owner, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
-    const pointer = await storagePointerAddress(owner.address);
-    chain.svm.airdrop(pointer, lamports(5_000_000n));
+    const [owner, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
+    const pointerAddress = await storagePointerAddress(owner.address);
+    chain.svm.airdrop(pointerAddress, lamports(5_000_000n));
     const bytes = recordBytes(300);
     const upload = await prepareRecordUpload({
       owner: owner.address,
       payer,
       bytes,
     });
-    await chain.upload(payer, upload);
+    await chain.sendRecordUpload(payer, upload);
     await chain.publish(owner, upload, undefined, bytes);
     // The owner still sends the full rent, so the pointer keeps the prefund.
     assert.equal(
-      chain.balance(pointer),
-      5_000_000n + rentExemptLamports(RECORD_HEADER_SIZE + POINTER_DATA_SIZE),
+      chain.balance(pointerAddress),
+      5_000_000n +
+        rentExemptLamports(RECORD_HEADER_SIZE + STORAGE_POINTER_DATA_SIZE),
     );
     assert.equal(
       (await fetchPublishedRecord(chain.rpc, owner.address))?.address,
@@ -372,7 +407,10 @@ describe("storage on the SPL Record program", () => {
 
   it("rejects uploads approvers must not sign", async () => {
     const chain = new Chain();
-    const [owner, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
+    const [owner, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
     const bytes = recordBytes(1600);
     const upload = await prepareRecordUpload({
       owner: owner.address,
@@ -380,18 +418,23 @@ describe("storage on the SPL Record program", () => {
       bytes,
     });
     // Before the handover the payer can still change the bytes.
-    await chain.upload(payer, upload, upload.transactions.length - 1);
+    await chain.sendRecordUpload(payer, upload, upload.transactions.length - 1);
     await assert.rejects(
       checkUploadedRecord(chain.rpc, owner.address, upload.address, bytes),
       /not controlled by/,
     );
-    await chain.upload(payer, {
+    await chain.sendRecordUpload(payer, {
       ...upload,
       transactions: upload.transactions.slice(-1),
     });
-    const other = flipped(bytes, 0);
+    const tamperedBytes = flipByte(bytes, 0);
     await assert.rejects(
-      checkUploadedRecord(chain.rpc, owner.address, upload.address, other),
+      checkUploadedRecord(
+        chain.rpc,
+        owner.address,
+        upload.address,
+        tamperedBytes,
+      ),
       /approved bytes/,
     );
     await checkUploadedRecord(chain.rpc, owner.address, upload.address, bytes);
@@ -399,18 +442,21 @@ describe("storage on the SPL Record program", () => {
 
   it("rejects a record that does not match its pointer", async () => {
     const chain = new Chain();
-    const [owner, payer] = await Promise.all([chain.wallet(), chain.wallet()]);
+    const [owner, payer] = await Promise.all([
+      chain.createFundedSigner(),
+      chain.createFundedSigner(),
+    ]);
     const bytes = recordBytes(500);
     const upload = await prepareRecordUpload({
       owner: owner.address,
       payer,
       bytes,
     });
-    await chain.upload(payer, upload);
+    await chain.sendRecordUpload(payer, upload);
     await chain.publish(owner, upload, undefined, bytes);
     const account = chain.svm.getAccount(upload.address);
     assert.ok(account.exists);
-    const tampered = flipped(account.data, RECORD_HEADER_SIZE);
+    const tampered = flipByte(account.data, RECORD_HEADER_SIZE);
     chain.svm.setAccount({ ...account, data: tampered });
     await assert.rejects(
       fetchPublishedRecord(chain.rpc, owner.address),
@@ -422,17 +468,17 @@ describe("storage on the SPL Record program", () => {
 describe("storage pointer encoding", () => {
   it("round-trips and rejects malformed pointers", async () => {
     const pointer = {
-      current: (await generateKeyPairSigner()).address,
+      currentRecordAddress: (await generateKeyPairSigner()).address,
       dataHash: storageDataHash(Uint8Array.of(1, 2, 3)),
     };
     const encoded = encodeStoragePointer(pointer);
-    assert.equal(encoded.length, POINTER_DATA_SIZE);
+    assert.equal(encoded.length, STORAGE_POINTER_DATA_SIZE);
     assert.deepEqual(decodeStoragePointer(encoded), pointer);
     assert.throws(() => decodeStoragePointer(encoded.subarray(1)));
     assert.throws(() => decodeStoragePointer(Uint8Array.of(...encoded, 0)));
-    const badMagic = flipped(encoded, 0);
+    const invalidMagicBytes = flipByte(encoded, 0);
     assert.throws(
-      () => decodeStoragePointer(badMagic),
+      () => decodeStoragePointer(invalidMagicBytes),
       /not a storage pointer/,
     );
   });
