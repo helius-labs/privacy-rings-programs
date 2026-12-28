@@ -587,8 +587,12 @@ export function recoverSharedSecrets(
       0,
       record.nullifierCiphertext,
     );
-    const nullifierKey = NullifierKey.fromSecret(nullifierSecret as Bytes31);
-    nullifierSecret.fill(0);
+    let nullifierKey: NullifierKey;
+    try {
+      nullifierKey = NullifierKey.fromSecret(nullifierSecret as Bytes31);
+    } finally {
+      nullifierSecret.fill(0);
+    }
     if (!bytesEqual(nullifierKey.publicKey(), record.nullifierPublicKey)) {
       nullifierKey.destroy();
       throw new Error(
@@ -625,18 +629,17 @@ export function isCurrentKeyRecord(
   const sortedSigners = [...state.signers].sort(compareAddresses);
   return (
     recordSigners.length === sortedSigners.length &&
-    recordSigners.every((signer, index) => signer === sortedSigners[index]) &&
+    recordSigners.every(
+      (signer, index) => signer === sortedSigners.at(index),
+    ) &&
     bytesEqual(record.sharedViewingPublicKey, state.registeredViewingPublicKey)
   );
 }
 
 /** Byte order of the 32-byte keys, the order Squads sorts signers in. */
 export function compareAddresses(left: Address, right: Address): number {
-  const leftBytes = addressEncoder.encode(left);
-  const rightBytes = addressEncoder.encode(right);
-  for (let index = 0; index < leftBytes.length; index += 1) {
-    const difference = (leftBytes[index] ?? 0) - (rightBytes[index] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
+  return Buffer.compare(
+    Uint8Array.from(addressEncoder.encode(left)),
+    Uint8Array.from(addressEncoder.encode(right)),
+  );
 }

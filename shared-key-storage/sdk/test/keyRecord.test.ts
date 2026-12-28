@@ -26,6 +26,12 @@ import {
   requireCurrentKeyRecord,
   type VaultRegistry,
 } from "../src/core/account.js";
+import {
+  SecretKind,
+  encodeEntryContext,
+  encryptToSigner,
+  encryptUnderSharedSecret,
+} from "../src/encryption.js";
 import { checkProposedKeyRecord } from "../src/core/approve.js";
 import {
   deriveMemberKemKeypair,
@@ -212,9 +218,10 @@ describe("key record", () => {
   });
 
   it("a signer detects a garbage ciphertext in its entry", async () => {
-    const members = [createTestMember(), createTestMember()];
+    const tamperedMember = createTestMember();
+    const otherMember = createTestMember();
+    const members = [tamperedMember, otherMember];
     const { record } = createKeyRecordFixture(await generateAddress(), members);
-    const tamperedMember = members[0]!;
     const tampered: KeyRecord = {
       ...record,
       entries: record.entries.map((entry) =>
@@ -232,7 +239,6 @@ describe("key record", () => {
         ),
       /does not authenticate/,
     );
-    const otherMember = members[1]!;
     assert.doesNotThrow(() =>
       recoverSharedSecrets(
         tampered,
@@ -260,6 +266,82 @@ describe("key record", () => {
         /does not authenticate/,
       );
     }
+  });
+
+  it("a validly encrypted but wrong viewing secret is rejected", async () => {
+    const member = createTestMember();
+    const accountId = await generateAddress();
+    const { record } = createKeyRecordFixture(accountId, [member]);
+    const otherSecret = ViewingKey.generate().secretBytes();
+    const forgedEntry = encryptToSigner(
+      kemKeypairOf(member).publicKey(),
+      encodeEntryContext(
+        { accountId, epoch: record.epoch, kind: SecretKind.X25519ViewingKey },
+        member.address,
+      ),
+      otherSecret,
+    );
+    const forged: KeyRecord = {
+      ...record,
+      entries: record.entries.map((entry) => ({ ...entry, ...forgedEntry })),
+    };
+    assert.throws(
+      () => recoverSharedSecrets(forged, member.address, kemKeypairOf(member)),
+      /shared viewing secret does not match/,
+    );
+  });
+
+  it("a validly encrypted but wrong nullifier secret is rejected", async () => {
+    const member = createTestMember();
+    const accountId = await generateAddress();
+    const { record, viewingKey } = createKeyRecordFixture(accountId, [member]);
+    const forged: KeyRecord = {
+      ...record,
+      nullifierCiphertext: encryptUnderSharedSecret(
+        viewingKey.secretBytes(),
+        { accountId, epoch: record.epoch, kind: SecretKind.Nullifier },
+        0,
+        generateNullifierKey().secretBytes(),
+      ),
+    };
+    assert.throws(
+      () => recoverSharedSecrets(forged, member.address, kemKeypairOf(member)),
+      /nullifier secret does not match/,
+    );
+  });
+
+  it("a validly encrypted but wrong old viewing secret is rejected", async () => {
+    const member = createTestMember();
+    const accountId = await generateAddress();
+    const { record, viewingKey } = createKeyRecordFixture(
+      accountId,
+      [member],
+      1n,
+    );
+    const [oldViewingKey] = record.oldViewingKeys;
+    assert.ok(oldViewingKey !== undefined);
+    const forged: KeyRecord = {
+      ...record,
+      oldViewingKeys: [
+        {
+          ...oldViewingKey,
+          ciphertext: encryptUnderSharedSecret(
+            viewingKey.secretBytes(),
+            {
+              accountId,
+              epoch: record.epoch,
+              kind: SecretKind.X25519ViewingKey,
+            },
+            0,
+            ViewingKey.generate().secretBytes(),
+          ),
+        },
+      ],
+    };
+    assert.throws(
+      () => recoverOldViewingKeys(forged, viewingKey),
+      /does not match its public key/,
+    );
   });
 
   it("a non-signer has no entry", async () => {

@@ -123,9 +123,5 @@ export function bytesEqual(
   left: ArrayLike<number>,
   right: ArrayLike<number>,
 ): boolean {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1) {
-    if (left[index] !== right[index]) return false;
-  }
-  return true;
+  return Buffer.from(Uint8Array.from(left)).equals(Uint8Array.from(right));
 }

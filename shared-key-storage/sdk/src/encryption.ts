@@ -58,7 +58,7 @@ function encodeBigEndian(value: bigint, length: number): Uint8Array {
   const encodedBytes = new Uint8Array(length);
   let remaining = value;
   for (let offset = length - 1; offset >= 0; offset -= 1) {
-    encodedBytes[offset] = Number(remaining & 0xffn);
+    encodedBytes.set([Number(remaining & 0xffn)], offset);
     remaining >>= 8n;
   }
   if (remaining !== 0n) throw new RangeError("value does not fit its field");
